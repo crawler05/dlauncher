@@ -853,7 +853,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         if (velocityY != 0f) {
             spring.setStartVelocity(velocityY)
         }
-        spring.addEndListener { animation, _, _ ->
+        spring.addEndListener { animation, _, _, _ ->
             if (drawerSpring !== animation || drawerVisible != show) return@addEndListener
             drawerContainer.translationY = targetY
             drawerContainer.alpha = if (show) 1f else 0f
