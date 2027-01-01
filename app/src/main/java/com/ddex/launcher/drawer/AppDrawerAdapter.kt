@@ -6,6 +6,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
@@ -13,16 +14,13 @@ import com.ddex.launcher.R
 import com.ddex.launcher.data.AppInfo
 import com.ddex.launcher.data.LauncherSettings
 
-/**
- * RecyclerView adapter for the app drawer and dock.
- * Supports instant search filtering via submitList with filtered data.
- */
 class AppDrawerAdapter(
     private val context: Context,
     private val settings: LauncherSettings,
     initialList: List<AppInfo>,
-    private val onAppClick: (AppInfo) -> Unit,
-    private val onAppLongClick: ((AppInfo) -> Unit)? = null
+    private val onAppClick: (AppInfo, View) -> Unit,
+    private val onAppLongClick: ((AppInfo, View) -> Unit)? = null,
+    private val onAppDrag: ((View, AppInfo) -> Unit)? = null
 ) : ListAdapter<AppInfo, AppDrawerAdapter.AppViewHolder>(AppDiffCallback()) {
 
     init {
@@ -44,29 +42,40 @@ class AppDrawerAdapter(
         private val labelView: TextView = itemView.findViewById(R.id.app_label)
 
         fun bind(appInfo: AppInfo) {
-            iconView.setImageDrawable(appInfo.icon)
-            labelView.text = appInfo.displayLabel
+            iconView.setImageDrawable(
+                appInfo.icon ?: ContextCompat.getDrawable(context, android.R.drawable.sym_def_app_icon)
+            )
+            labelView.text = settings.resolveAppLabel(appInfo)
             labelView.visibility = if (settings.showLabels) View.VISIBLE else View.GONE
+            labelView.maxLines = 2
+            labelView.ellipsize = android.text.TextUtils.TruncateAt.END
 
             val iconSize = (settings.iconSizeDp * context.resources.displayMetrics.density).toInt()
             val iconParams = iconView.layoutParams
-            iconParams.width = iconSize
-            iconParams.height = iconSize
-            iconView.layoutParams = iconParams
+            if (iconParams != null) {
+                iconParams.width = iconSize
+                iconParams.height = iconSize
+                iconView.layoutParams = iconParams
+            }
 
             labelView.textSize = settings.labelSizeSp.toFloat()
-
-            itemView.setOnClickListener { onAppClick(appInfo) }
-            itemView.setOnLongClickListener {
-                onAppLongClick?.invoke(appInfo)
-                true
+            itemView.setOnClickListener { onAppClick(appInfo, iconView) }
+            if (onAppDrag != null) {
+                itemView.setOnLongClickListener(null)
+                onAppDrag.invoke(itemView, appInfo)
+            } else {
+                itemView.setOnLongClickListener {
+                    onAppLongClick?.invoke(appInfo, itemView)
+                    true
+                }
             }
         }
     }
 
     class AppDiffCallback : DiffUtil.ItemCallback<AppInfo>() {
         override fun areItemsTheSame(oldItem: AppInfo, newItem: AppInfo): Boolean {
-            return oldItem.componentName == newItem.componentName
+            return oldItem.componentName == newItem.componentName &&
+                    oldItem.profileKey == newItem.profileKey
         }
 
         override fun areContentsTheSame(oldItem: AppInfo, newItem: AppInfo): Boolean {

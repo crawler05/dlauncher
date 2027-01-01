@@ -3,4 +3,11 @@
     <string name="app_name">ddex launcher</string>
     <string name="settings_title">Settings</string>
     <string name="search_hint">Search apps…</string>
+    <string name="drawer_search_hint">Search for apps</string>
+    <string name="personal_tab">Personal</string>
+    <string name="work_tab">Work</string>
+    <string name="settings_icon_description">Launcher settings</string>
+    <string name="search_icon_description">Search</string>
+    <string name="alphabet_index_description">Alphabet app index</string>
+    <string name="accessibility_service_description">Optional ddex launcher global actions. Disabled until enabled in Settings.</string>
 </resources>

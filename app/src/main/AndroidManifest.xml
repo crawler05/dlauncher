@@ -2,11 +2,24 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.ddex.launcher">
 
+    <uses-permission android:name="android.permission.SET_WALLPAPER" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+
     <queries>
+        <package android:name="com.android.settings" />
+        <package android:name="com.google.android.googlequicksearchbox" />
         <!-- Standard launcher apps -->
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
         </intent>
         <!-- Icon pack intent filters -->
         <intent>
@@ -22,6 +35,12 @@
         <intent>
             <action android:name="com.teslacoilsw.launcher.THEME" />
         </intent>
+        <intent>
+            <action android:name="com.novalauncher.THEME" />
+        </intent>
+        <intent>
+            <action android:name="com.fede.launcher.THEME_ICONPACK" />
+        </intent>
         <!-- Apex launcher icon pack -->
         <intent>
             <action android:name="com.anddoes.launcher THEME" />
@@ -29,6 +48,9 @@
         <!-- Apex launcher icon pack (alternate) -->
         <intent>
             <action android:name="com.gau.go.launcher.theme" />
+        </intent>
+        <intent>
+            <action android:name="com.gau.go.launcherex.theme" />
         </intent>
         <!-- Lawnchair icon pack -->
         <intent>
@@ -41,7 +63,7 @@
     </queries>
 
     <application
-        android:name=".DdexLauncherApp"
+        android:name=".DdexApp"
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -54,7 +76,7 @@
         android:fullBackupContent="@xml/backup_rules">
 
         <activity
-            android:name=".LauncherActivity"
+            android:name=".ui.LauncherActivity"
             android:launchMode="singleTask"
             android:clearTaskOnLaunch="true"
             android:stateNotNeeded="true"
@@ -67,6 +89,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.HOME" />
                 <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.LAUNCHER" />
                 <category android:name="android.intent.category.MONKEY" />
             </intent-filter>
         </activity>
@@ -76,6 +99,29 @@
             android:exported="false"
             android:label="@string/settings_title"
             android:theme="@style/Theme.DdexLauncher.Settings" />
+
+        <activity
+            android:name=".ui.PermissionsSetupActivity"
+            android:exported="false"
+            android:label="Permissions &amp; Setup"
+            android:theme="@style/Theme.DdexLauncher.Settings" />
+
+        <activity
+            android:name=".ui.CrashFallbackActivity"
+            android:exported="false"
+            android:theme="@style/Theme.DdexLauncher.Settings" />
+
+        <service
+            android:name=".gestures.LauncherAccessibilityService"
+            android:exported="true"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
+        </service>
 
         <!-- Widget host receiver for widget callbacks -->
         <receiver

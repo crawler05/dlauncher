@@ -88,6 +88,18 @@
             android:text="Show Dock"
             android:textColor="@color/text_primary" />
 
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Dock Slots"
+            android:textColor="@color/text_primary" />
+
+        <Spinner
+            android:id="@+id/spinner_dock_slots"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content" />
+
         <Switch
             android:id="@+id/toggle_show_search"
             android:layout_width="match_parent"
@@ -120,6 +132,27 @@
             android:textColor="@color/text_primary" />
 
         <Switch
+            android:id="@+id/toggle_builtin_gestures"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Built-in Gestures (Accessibility)"
+            android:textColor="@color/text_primary" />
+
+        <TextView
+            android:id="@+id/text_builtin_gesture_status"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Disabled"
+            android:textColor="@color/text_secondary"
+            android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/btn_builtin_gesture_help"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Accessibility / HyperOS Help" />
+
+        <Switch
             android:id="@+id/toggle_widget_snap"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -143,6 +176,12 @@
             android:text="Set as Default Launcher" />
 
         <Button
+            android:id="@+id/btn_permissions_setup"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Permissions &amp; Setup" />
+
+        <Button
             android:id="@+id/btn_export_backup"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -153,6 +192,36 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:text="Import Backup" />
+
+        <Button
+            android:id="@+id/btn_reset_layout"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Reset Layout to Default" />
+
+        <Button
+            android:id="@+id/btn_default_wallpaper"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Set Default Wallpaper" />
+
+        <Button
+            android:id="@+id/btn_pick_wallpaper"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Pick from Gallery" />
+
+        <Button
+            android:id="@+id/btn_accessibility_settings"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Accessibility Settings" />
+
+        <Button
+            android:id="@+id/btn_overlay_settings"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Display over other apps" />
 
         <!-- About section -->
         <TextView

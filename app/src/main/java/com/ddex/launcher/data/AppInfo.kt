@@ -14,9 +14,10 @@ data class AppInfo(
     val isSystemApp: Boolean = false,
     val isHidden: Boolean = false,
     val customLabel: String? = null,
-    val customIconPackage: String? = null
+    val customIconPackage: String? = null,
+    val profileKey: String? = null
 ) {
-    val displayLabel: String get() = customLabel ?: label
+    val displayLabel: String get() = customLabel?.trim()?.takeIf { it.isNotEmpty() } ?: label
     val packageName: String get() = componentName.packageName
     val className: String get() = componentName.className
 

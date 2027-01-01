@@ -2,21 +2,15 @@ package com.ddex.launcher.gestures
 
 import android.view.GestureDetector
 import android.view.MotionEvent
-import android.view.View
 
-/**
- * Handles gesture detection for the home screen.
- * Distinguishes between horizontal paging, vertical drawer drag,
- * and tap/double-tap gestures.
- */
 class HomeGestureListener(
     private val context: android.content.Context,
     private val callback: GestureCallback
 ) : GestureDetector.SimpleOnGestureListener() {
 
     interface GestureCallback {
-        fun onSwipeUp()
-        fun onSwipeDown()
+        fun onSwipeUp(velocityY: Float)
+        fun onSwipeDown(velocityY: Float)
         fun onSwipeLeft()
         fun onSwipeRight()
         fun onDoubleTap()
@@ -26,7 +20,8 @@ class HomeGestureListener(
     private val detector = GestureDetector(context, this)
 
     fun onTouchEvent(ev: MotionEvent): Boolean {
-        return detector.onTouchEvent(ev)
+        detector.onTouchEvent(ev)
+        return false
     }
 
     override fun onDown(e: MotionEvent): Boolean = true
@@ -38,39 +33,42 @@ class HomeGestureListener(
         velocityY: Float
     ): Boolean {
         if (e1 == null) return false
-        val deltaX = e2.x - e1.x
-        val deltaY = e2.y - e1.y
+        val deltaX = e2.rawX - e1.rawX
+        val deltaY = e2.rawY - e1.rawY
         val absDeltaX = kotlin.math.abs(deltaX)
         val absDeltaY = kotlin.math.abs(deltaY)
 
-        if (absDeltaY > absDeltaX && absDeltaY > SWIPE_THRESHOLD) {
-            if (deltaY < 0 && kotlin.math.abs(velocityY) > VELOCITY_THRESHOLD) {
-                callback.onSwipeUp()
-                return true
-            } else if (deltaY > 0 && kotlin.math.abs(velocityY) > VELOCITY_THRESHOLD) {
-                callback.onSwipeDown()
-                return true
+        if (absDeltaY > absDeltaX && absDeltaY > SWIPE_THRESHOLD &&
+            kotlin.math.abs(velocityY) > VELOCITY_THRESHOLD
+        ) {
+            if (deltaY < 0) {
+                callback.onSwipeUp(velocityY)
+            } else {
+                callback.onSwipeDown(velocityY)
             }
-        } else if (absDeltaX > absDeltaX * 0.5 && absDeltaX > SWIPE_THRESHOLD) {
-            if (deltaX < 0 && kotlin.math.abs(velocityX) > VELOCITY_THRESHOLD) {
+            return true
+        }
+        if (absDeltaX > absDeltaY && absDeltaX > SWIPE_THRESHOLD &&
+            kotlin.math.abs(velocityX) > VELOCITY_THRESHOLD
+        ) {
+            if (deltaX < 0) {
                 callback.onSwipeLeft()
-                return true
-            } else if (deltaX > 0 && kotlin.math.abs(velocityX) > VELOCITY_THRESHOLD) {
+            } else {
                 callback.onSwipeRight()
-                return true
             }
+            return true
         }
         return false
     }
 
     override fun onDoubleTap(e: MotionEvent): Boolean {
         callback.onDoubleTap()
-        return true
+        return false
     }
 
     override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
         callback.onSingleTapConfirmed()
-        return true
+        return false
     }
 
     companion object {
