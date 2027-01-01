@@ -20,6 +20,8 @@ class WidgetHost(
         const val WIDGET_HOST_ID = 1001
         const val REQUEST_PICK_APPWIDGET = 1
         const val REQUEST_CREATE_APPWIDGET = 2
+        const val REQUEST_BIND_APPWIDGET = 3
+        const val REQUEST_CONFIGURE_APPWIDGET = 4
         private const val TAG = "DdexWidgetHost"
     }
 
@@ -50,14 +52,17 @@ class WidgetHost(
         }
     }
 
-    fun allocateAppWidgetId(): Int? = try {
-        appWidgetHost?.allocateAppWidgetId()
-    } catch (e: Exception) {
-        Log.w(TAG, "Unable to allocate widget ID", e)
-        null
-    } catch (t: Throwable) {
-        Log.w(TAG, "Unable to allocate widget ID", t)
-        null
+    fun allocateAppWidgetId(): Int? {
+        startListening()
+        return try {
+            appWidgetHost?.allocateAppWidgetId()
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to allocate widget ID", e)
+            null
+        } catch (t: Throwable) {
+            Log.w(TAG, "Unable to allocate widget ID", t)
+            null
+        }
     }
 
     fun createWidgetView(
@@ -136,7 +141,8 @@ class WidgetHost(
 
     fun deleteAppWidgetId(appWidgetId: Int) {
         try {
-            appWidgetHost?.deleteAppWidgetId(appWidgetId)
+            val host = appWidgetHost ?: android.appwidget.AppWidgetHost(context, hostId)
+            host.deleteAppWidgetId(appWidgetId)
         } catch (e: Exception) {
             Log.w(TAG, "Unable to delete widget ID", e)
         } catch (t: Throwable) {
@@ -194,6 +200,61 @@ class WidgetHost(
             return null
         }
         return appWidgetId
+    }
+
+    fun bindAppWidgetIdIfAllowed(
+        appWidgetId: Int,
+        provider: android.content.ComponentName,
+        options: Bundle
+    ): Boolean = try {
+        appWidgetManager.bindAppWidgetIdIfAllowed(appWidgetId, provider, options)
+    } catch (e: Exception) {
+        Log.w(TAG, "Unable to bind widget with options", e)
+        false
+    } catch (t: Throwable) {
+        Log.w(TAG, "Unable to bind widget with options", t)
+        false
+    }
+
+    fun startBindWidgetIntent(
+        activity: android.app.Activity,
+        appWidgetId: Int,
+        provider: android.content.ComponentName
+    ): Boolean = try {
+        val intent = android.content.Intent(AppWidgetManager.ACTION_APPWIDGET_BIND).apply {
+            putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
+            putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, provider)
+        }
+        activity.startActivityForResult(intent, REQUEST_BIND_APPWIDGET)
+        true
+    } catch (e: Exception) {
+        Log.w(TAG, "Unable to open widget bind approval", e)
+        false
+    } catch (t: Throwable) {
+        Log.w(TAG, "Unable to open widget bind approval", t)
+        false
+    }
+
+    fun startConfigureWidgetIntent(
+        activity: android.app.Activity,
+        appWidgetId: Int,
+        info: AppWidgetProviderInfo
+    ): Boolean {
+        val configure = info.configure ?: return false
+        return try {
+            val intent = android.content.Intent(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE).apply {
+                component = configure
+                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
+            }
+            activity.startActivityForResult(intent, REQUEST_CONFIGURE_APPWIDGET)
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to open widget configuration", e)
+            false
+        } catch (t: Throwable) {
+            Log.w(TAG, "Unable to open widget configuration", t)
+            false
+        }
     }
 
     fun getWidgetInfo(appWidgetId: Int): android.appwidget.AppWidgetProviderInfo? = try {

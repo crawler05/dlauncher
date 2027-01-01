@@ -80,6 +80,8 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
     private var safeMode = false
     private var crashDialogShowing = false
     private var defaultLayoutInProgress = false
+    private var pendingWidgetAppWidgetId = -1
+    private var pendingWidgetProviderInfo: android.appwidget.AppWidgetProviderInfo? = null
     private var returnAnimationPending = false
     private var motionGeneration = 0
     private var drawerSpring: SpringAnimation? = null
@@ -814,13 +816,52 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
     }
 
     private fun addWidgetFromProvider(info: android.appwidget.AppWidgetProviderInfo) {
-        val appWidgetId = widgetHost.bindAppWidget(info.provider)
-        if (appWidgetId == null) {
-            Toast.makeText(this, "Widget binding needs approval; opening system picker", Toast.LENGTH_SHORT).show()
-            widgetHost.startAddWidgetIntent(this, info.provider)
+        pendingWidgetAppWidgetId.takeIf { it != -1 }?.let { widgetHost.deleteAppWidgetId(it) }
+        clearPendingWidget()
+        widgetHost.startListening()
+        val appWidgetId = widgetHost.allocateAppWidgetId() ?: run {
+            Toast.makeText(this, "Could not allocate widget ID", Toast.LENGTH_SHORT).show()
+            return
+        }
+        pendingWidgetAppWidgetId = appWidgetId
+        pendingWidgetProviderInfo = info
+        val bound = widgetHost.bindAppWidgetIdIfAllowed(appWidgetId, info.provider, Bundle())
+        if (bound && widgetHost.getWidgetInfo(appWidgetId) != null) {
+            continueWidgetBinding(appWidgetId, info)
+            return
+        }
+        Toast.makeText(this, "Approve widget binding to continue", Toast.LENGTH_SHORT).show()
+        if (!widgetHost.startBindWidgetIntent(this, appWidgetId, info.provider)) {
+            failWidgetPlacement(appWidgetId, "Unable to open widget approval")
+        }
+    }
+
+    private fun continueWidgetBinding(
+        appWidgetId: Int,
+        info: android.appwidget.AppWidgetProviderInfo
+    ) {
+        if (widgetHost.getWidgetInfo(appWidgetId) == null) {
+            failWidgetPlacement(appWidgetId, "Widget binding was not completed")
+            return
+        }
+        if (info.configure != null) {
+            if (!widgetHost.startConfigureWidgetIntent(this, appWidgetId, info)) {
+                failWidgetPlacement(appWidgetId, "Unable to open widget configuration")
+            }
             return
         }
         addWidgetToGrid(appWidgetId, info.provider)
+    }
+
+    private fun clearPendingWidget() {
+        pendingWidgetAppWidgetId = -1
+        pendingWidgetProviderInfo = null
+    }
+
+    private fun failWidgetPlacement(appWidgetId: Int, message: String) {
+        widgetHost.deleteAppWidgetId(appWidgetId)
+        if (pendingWidgetAppWidgetId == appWidgetId) clearPendingWidget()
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     }
 
     private fun resetHomeLayout() {
@@ -2027,57 +2068,124 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (safeMode || !::widgetHost.isInitialized) return
-        if (requestCode == WidgetHost.REQUEST_PICK_APPWIDGET) {
-            widgetHost.handlePickWidgetResult(resultCode, data) { appWidgetId, provider ->
-                if (appWidgetId != -1 && provider != null) addWidgetToGrid(appWidgetId, provider)
+        widgetHost.startListening()
+        when (requestCode) {
+            WidgetHost.REQUEST_BIND_APPWIDGET -> {
+                val appWidgetId = pendingWidgetAppWidgetId
+                val info = pendingWidgetProviderInfo
+                if (appWidgetId == -1 || info == null) return
+                if (resultCode == RESULT_OK) {
+                    continueWidgetBinding(appWidgetId, info)
+                } else {
+                    failWidgetPlacement(appWidgetId, "Widget binding cancelled")
+                }
+            }
+            WidgetHost.REQUEST_CONFIGURE_APPWIDGET -> {
+                val appWidgetId = pendingWidgetAppWidgetId
+                val info = pendingWidgetProviderInfo
+                if (appWidgetId == -1 || info == null) return
+                if (resultCode == RESULT_OK) {
+                    addWidgetToGrid(appWidgetId, info.provider)
+                } else {
+                    failWidgetPlacement(appWidgetId, "Widget configuration cancelled")
+                }
+            }
+            WidgetHost.REQUEST_PICK_APPWIDGET -> {
+                if (resultCode != RESULT_OK) {
+                    val appWidgetId = data?.getIntExtra(
+                        android.appwidget.AppWidgetManager.EXTRA_APPWIDGET_ID,
+                        -1
+                    ) ?: -1
+                    if (appWidgetId != -1) widgetHost.deleteAppWidgetId(appWidgetId)
+                    return
+                }
+                widgetHost.handlePickWidgetResult(resultCode, data) { appWidgetId, provider ->
+                    if (appWidgetId != -1 && provider != null) {
+                        pendingWidgetAppWidgetId = appWidgetId
+                        addWidgetToGrid(appWidgetId, provider)
+                    }
+                }
             }
         }
     }
 
     private fun addWidgetToGrid(appWidgetId: Int, provider: ComponentName) {
         try {
+            widgetHost.startListening()
             val info = widgetHost.getWidgetInfo(appWidgetId) ?: run {
-                widgetHost.deleteAppWidgetId(appWidgetId)
+                failWidgetPlacement(appWidgetId, "Widget is not bound")
                 return
             }
-            val cellSize = dpToPx(40).coerceAtLeast(1)
-            val spanX = (info.minWidth / cellSize).coerceAtLeast(1)
-            val spanY = (info.minHeight / cellSize).coerceAtLeast(1)
-            val widgetItem = ItemInfo.Widget(
-                id = System.currentTimeMillis(),
-                cellX = 0,
-                cellY = 0,
-                spanX = spanX,
-                spanY = spanY,
-                page = currentPageId(),
-                appWidgetId = appWidgetId,
-                providerName = provider
-            )
-            val items = settings.loadLayout().toMutableList()
-            items.add(widgetItem)
-            val normalized = GridPlacement.normalize(
-                items,
-                settings.gridColumns.coerceAtLeast(1),
-                settings.gridRows.coerceAtLeast(1),
-                settings.ensurePageOrder(items)
-            )
-            val placedWidget = normalized.firstOrNull { item ->
-                item is ItemInfo.Widget && item.appWidgetId == appWidgetId
+            val columns = settings.gridColumns.coerceAtLeast(1)
+            val rows = settings.gridRows.coerceAtLeast(1)
+            val cellWidth = if (::homeContainer.isInitialized && homeContainer.width > 0) {
+                (homeContainer.width / columns).coerceAtLeast(1)
+            } else {
+                dpToPx(40).coerceAtLeast(1)
             }
-            if (placedWidget == null) {
-                widgetHost.deleteAppWidgetId(appWidgetId)
-                Toast.makeText(this, "No space for widget", Toast.LENGTH_SHORT).show()
-                return
+            val cellHeight = if (::homeContainer.isInitialized && homeContainer.height > 0) {
+                (homeContainer.height / rows).coerceAtLeast(1)
+            } else {
+                dpToPx(40).coerceAtLeast(1)
             }
-            settings.pageOrder = settings.ensurePageOrder(normalized)
-            currentPage = settings.pageOrder.indexOf(placedWidget.page).coerceAtLeast(0)
-            settings.activePage = currentPage
-            settings.saveUserLayout(normalized)
-            renderHomeItems(normalized)
+            val resizeWidth = info.minResizeWidth.takeIf { it > 0 } ?: info.minWidth
+            val resizeHeight = info.minResizeHeight.takeIf { it > 0 } ?: info.minHeight
+            val spanX = (resizeWidth / cellWidth).coerceIn(1, columns)
+            val spanY = (resizeHeight / cellHeight).coerceIn(1, rows)
+            widgetHost.createWidgetView(
+                appWidgetId,
+                spanX * cellWidth,
+                spanY * cellHeight
+            ) { widgetView ->
+                if (widgetView == null) {
+                    failWidgetPlacement(appWidgetId, "Could not create widget view")
+                    return@createWidgetView
+                }
+                try {
+                    val widgetItem = ItemInfo.Widget(
+                        id = System.currentTimeMillis(),
+                        cellX = 0,
+                        cellY = 0,
+                        spanX = spanX,
+                        spanY = spanY,
+                        page = currentPageId(),
+                        appWidgetId = appWidgetId,
+                        providerName = provider
+                    )
+                    val items = settings.loadLayout().toMutableList()
+                    items.add(widgetItem)
+                    val normalized = GridPlacement.normalize(
+                        items,
+                        columns,
+                        rows,
+                        settings.ensurePageOrder(items)
+                    )
+                    val placedWidget = normalized.firstOrNull { item ->
+                        item is ItemInfo.Widget && item.appWidgetId == appWidgetId
+                    } ?: run {
+                        failWidgetPlacement(appWidgetId, "No space for widget")
+                        return@createWidgetView
+                    }
+                    settings.pageOrder = settings.ensurePageOrder(normalized)
+                    currentPage = settings.pageOrder.indexOf(placedWidget.page).coerceAtLeast(0)
+                    settings.activePage = currentPage
+                    settings.saveUserLayout(normalized)
+                    renderHomeItems(normalized)
+                    clearPendingWidget()
+                } catch (e: Exception) {
+                    logModuleFailure("widgets", e)
+                    failWidgetPlacement(appWidgetId, "Could not place widget")
+                } catch (e: OutOfMemoryError) {
+                    logModuleFailure("widgets", e)
+                    failWidgetPlacement(appWidgetId, "Could not place widget")
+                }
+            }
         } catch (e: Exception) {
             logModuleFailure("widgets", e)
+            failWidgetPlacement(appWidgetId, "Could not place widget")
         } catch (e: OutOfMemoryError) {
             logModuleFailure("widgets", e)
+            failWidgetPlacement(appWidgetId, "Could not place widget")
         }
     }
 
