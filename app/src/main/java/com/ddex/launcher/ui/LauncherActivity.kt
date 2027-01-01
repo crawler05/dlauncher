@@ -831,7 +831,9 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
     }
 
     private fun toggleDrawer(show: Boolean, velocityY: Float = 0f) {
-        drawerSpring?.cancel()
+        val previousSpring = drawerSpring
+        drawerSpring = null
+        previousSpring?.cancel()
         drawerContainer.animate().cancel()
         drawerVisible = show
         if (show) {
@@ -851,22 +853,22 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         if (velocityY != 0f) {
             spring.setStartVelocity(velocityY)
         }
+        spring.addEndListener { animation, _, _ ->
+            if (drawerSpring !== animation || drawerVisible != show) return@addEndListener
+            drawerContainer.translationY = targetY
+            drawerContainer.alpha = if (show) 1f else 0f
+            if (show) {
+                drawerContainer.visibility = View.VISIBLE
+            } else {
+                drawerContainer.visibility = View.GONE
+                drawerSearch.clearFocus()
+            }
+        }
         drawerSpring = spring
         spring.start()
         drawerContainer.animate()
             .alpha(if (show) 1f else 0f)
             .setDuration(200)
-            .withEndAction {
-                if (drawerVisible != show) return@withEndAction
-                drawerSpring?.cancel()
-                drawerContainer.translationY = targetY
-                if (show) {
-                    drawerContainer.visibility = View.VISIBLE
-                } else {
-                    drawerContainer.visibility = View.GONE
-                    drawerSearch.clearFocus()
-                }
-            }
             .start()
     }
 
