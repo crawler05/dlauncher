@@ -35,6 +35,15 @@ ddex launcher is a minimal, fast, and customizable Android home launcher designe
 ./gradlew assembleDebug
 ```
 
+Debug builds use Android's standard per-user debug keystore. Release builds use a stable external keystore when these Gradle properties or environment variables are supplied:
+
+- `ddex.signing.keystore` / `DDEX_KEYSTORE_PATH`
+- `ddex.signing.storePassword` / `DDEX_KEYSTORE_PASSWORD`
+- `ddex.signing.keyAlias` / `DDEX_KEY_ALIAS`
+- `ddex.signing.keyPassword` / `DDEX_KEY_PASSWORD`
+
+Keep the keystore and passwords outside the repository. Installing over an existing app requires the same signing key that signed that installation.
+
 ## License
 
 MIT

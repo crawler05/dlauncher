@@ -251,7 +251,17 @@ class LauncherSettings(context: Context) {
     fun loadLayout(): List<ItemInfo> {
         if (!layoutFile.exists()) return emptyList()
         return try {
-            ItemInfoJson.fromJson(layoutFile.readText())
+            val json = layoutFile.readText()
+            val items = ItemInfoJson.fromJson(json)
+            val rawCount = try {
+                org.json.JSONArray(json).length()
+            } catch (t: Throwable) {
+                items.size
+            }
+            if (rawCount != items.size) {
+                layoutFile.writeText(ItemInfoJson.toJson(items))
+            }
+            items
         } catch (e: Exception) {
             runCatching { layoutFile.delete() }
             emptyList()
@@ -271,6 +281,7 @@ class LauncherSettings(context: Context) {
         dockApps = List(dockSlotCount) { "" }
         hasInitializedDefaultLayout = false
         isLayoutUserModified = false
+        hasOfferedDefaultWallpaper = false
     }
 
     // Backup & restore

@@ -71,6 +71,7 @@ class WidgetHost(
         minHeight: Int,
         reply: (AppWidgetHostView?) -> Unit
     ) {
+        if (appWidgetHost == null) startListening()
         val host = appWidgetHost
         if (host == null) {
             reply(null)

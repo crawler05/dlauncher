@@ -9,12 +9,17 @@ import android.widget.CompoundButton
 import android.widget.Spinner
 import android.widget.Switch
 import android.widget.TextView
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.lifecycleScope
 import com.ddex.launcher.R
 import com.ddex.launcher.data.LauncherSettings
 import com.ddex.launcher.gestures.HyperOsHelper
 import com.ddex.launcher.gestures.LauncherAccessibilityService
+import com.ddex.launcher.permissions.PermissionsSetupHelper
+import com.ddex.launcher.wallpaper.WallpaperHelper
 import com.google.gson.Gson
+import kotlinx.coroutines.launch
 
 /**
  * Settings activity with toggles for grid, appearance, gestures,
@@ -24,6 +29,20 @@ class SettingsActivity : AppCompatActivity() {
 
     private lateinit var settings: LauncherSettings
     private val gson = Gson()
+    private val wallpaperPicker = registerForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) {
+            lifecycleScope.launch {
+                val applied = WallpaperHelper.setWallpaperFromUri(this@SettingsActivity, uri)
+                android.widget.Toast.makeText(
+                    this@SettingsActivity,
+                    if (applied) "Wallpaper applied" else "Could not apply wallpaper",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -104,6 +123,18 @@ class SettingsActivity : AppCompatActivity() {
             showDefaultWallpaperPreview()
         }
 
+        findViewById<Button>(R.id.btn_pick_wallpaper)?.setOnClickListener {
+            pickFromGallery()
+        }
+
+        findViewById<Button>(R.id.btn_accessibility_settings)?.setOnClickListener {
+            openAccessibilitySettings()
+        }
+
+        findViewById<Button>(R.id.btn_overlay_settings)?.setOnClickListener {
+            openOverlaySettings()
+        }
+
         // About section links
         setupLink(R.id.link_github, "https://github.com/crawler05")
         setupLink(R.id.link_telegram, "https://t.me/addex_05")
@@ -178,25 +209,32 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun applyDefaultWallpaper() {
+        val applied = WallpaperHelper.applyDefaultWallpaper(this)
+        if (applied) settings.hasOfferedDefaultWallpaper = true
+        android.widget.Toast.makeText(
+            this,
+            if (applied) "Default wallpaper applied" else "Could not apply wallpaper",
+            android.widget.Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    private fun pickFromGallery() {
         try {
-            android.app.WallpaperManager.getInstance(this)
-                .setResource(R.drawable.default_wallpaper)
-            settings.hasOfferedDefaultWallpaper = true
-            android.widget.Toast.makeText(
-                this,
-                "Default wallpaper applied",
-                android.widget.Toast.LENGTH_SHORT
-            ).show()
-        } catch (e: Exception) {
-            android.widget.Toast.makeText(
-                this,
-                "Could not apply wallpaper",
-                android.widget.Toast.LENGTH_SHORT
-            ).show()
+            wallpaperPicker.launch("image/*")
         } catch (t: Throwable) {
             android.widget.Toast.makeText(
                 this,
-                "Could not apply wallpaper",
+                "Gallery picker is unavailable",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    private fun openOverlaySettings() {
+        if (!PermissionsSetupHelper.openOverlaySettings(this)) {
+            android.widget.Toast.makeText(
+                this,
+                "Overlay settings are unavailable",
                 android.widget.Toast.LENGTH_SHORT
             ).show()
         }
@@ -238,10 +276,12 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun openAccessibilitySettings() {
-        try {
-            startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        } catch (e: Exception) {
-            android.widget.Toast.makeText(this, "Accessibility settings are unavailable", android.widget.Toast.LENGTH_SHORT).show()
+        if (!PermissionsSetupHelper.openAccessibilitySettings(this)) {
+            android.widget.Toast.makeText(
+                this,
+                "Accessibility settings are unavailable",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
         }
     }
 

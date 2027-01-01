@@ -205,6 +205,24 @@
             android:layout_height="wrap_content"
             android:text="Set Default Wallpaper" />
 
+        <Button
+            android:id="@+id/btn_pick_wallpaper"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Pick from Gallery" />
+
+        <Button
+            android:id="@+id/btn_accessibility_settings"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Accessibility Settings" />
+
+        <Button
+            android:id="@+id/btn_overlay_settings"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Display over other apps" />
+
         <!-- About section -->
         <TextView
             android:layout_width="wrap_content"

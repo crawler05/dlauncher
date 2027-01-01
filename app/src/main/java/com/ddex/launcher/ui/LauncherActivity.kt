@@ -27,6 +27,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
@@ -53,6 +54,7 @@ import com.ddex.launcher.icons.IconPackLoader
 import com.ddex.launcher.icons.IconPackManager
 import com.ddex.launcher.permissions.PermissionsSetupHelper
 import com.ddex.launcher.widgets.WidgetHost
+import com.ddex.launcher.wallpaper.WallpaperHelper
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -86,6 +88,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
     private var safeMode = false
     private var crashDialogShowing = false
     private var defaultLayoutInProgress = false
+    private var defaultLayoutCreated = false
     private var pendingWidgetAppWidgetId = -1
     private var pendingWidgetProviderInfo: android.appwidget.AppWidgetProviderInfo? = null
     private var returnAnimationPending = false
@@ -93,7 +96,6 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
     private var drawerSpring: SpringAnimation? = null
     private var drawerMinY = 0f
     private var drawerMaxY = 0f
-    private var pageSpring: SpringAnimation? = null
     private val returnSprings = mutableListOf<SpringAnimation>()
     private var launchSourceView: View? = null
     private var returnSourceView: View? = null
@@ -119,6 +121,20 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
 
     private val homeGestureListener by lazy { HomeGestureListener(this, this) }
     private val dragController by lazy { AppDragController(this, this) }
+    private val wallpaperPicker = registerForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) {
+            lifecycleScope.launch {
+                val applied = WallpaperHelper.setWallpaperFromUri(this@LauncherActivity, uri)
+                Toast.makeText(
+                    this@LauncherActivity,
+                    if (applied) "Wallpaper applied" else "Could not apply wallpaper",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -161,7 +177,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         } catch (e: Exception) {
             handleInitializationFailure("apps", e)
         }
-        homeContainer.post { maybeOfferDefaultWallpaper() }
+        homeContainer.post { maybeApplyDefaultWallpaper() }
     }
 
     private fun initViews() {
@@ -458,6 +474,8 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
             settings.isLayoutUserModified = false
             settings.defaultPage = 0
             settings.activePage = 0
+            defaultLayoutCreated = true
+            if (!settings.hasOfferedDefaultWallpaper) applyDefaultWallpaper(automatic = true)
             val dockSlots = MutableList(settings.dockSlotCount) { null as String? }
             settingsApp?.let { dockSlots[0] = it.componentName.flattenToString() }
             apps.filter { settingsApp == null || it.componentName != settingsApp.componentName }
@@ -552,31 +570,21 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
             }
             return
         }
+        val sanitizedItems = sanitizeLayoutItems(items)
         val normalizedItems = GridPlacement.normalize(
-            items,
+            sanitizedItems,
             columns,
             rows,
             settings.pageOrder
         )
-        val validItems = normalizedItems.filter { item ->
-            when (item) {
-                is ItemInfo.Widget -> {
-                    if (!widgetHost.isWidgetValid(item.appWidgetId)) {
-                        widgetHost.deleteAppWidgetId(item.appWidgetId)
-                        false
-                    } else true
-                }
-                is ItemInfo.Shortcut -> true
-                is ItemInfo.Folder -> true
-            }
-        }
+        val validItems = normalizedItems
         val order = settings.ensurePageOrder(validItems)
         totalPages = order.size.coerceAtLeast(1)
         currentPage = currentPage.coerceIn(0, totalPages - 1)
         if (settings.activePage != currentPage) settings.activePage = currentPage
         if (settings.defaultPage >= totalPages) settings.defaultPage = totalPages - 1
         val pageId = order[currentPage]
-        if (validItems != items) {
+        if (sanitizedItems != items) {
             try {
                 settings.saveLayout(validItems)
             } catch (e: Exception) {
@@ -624,17 +632,20 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
                     val spanX = item.spanX.coerceAtLeast(1)
                     val spanY = item.spanY.coerceAtLeast(1)
                     widgetHost.createWidgetView(item.appWidgetId, spanX * cellWidth, spanY * cellHeight) { widgetView ->
-                        widgetView?.let { wv ->
-                            wv.layoutParams = FrameLayout.LayoutParams(spanX * cellWidth, spanY * cellHeight).apply {
-                                leftMargin = item.cellX.coerceAtLeast(0) * cellWidth
-                                topMargin = item.cellY.coerceAtLeast(0) * cellHeight
-                            }
-                            wv.setOnLongClickListener {
-                                showHomeOptionsMenu(wv)
-                                true
-                            }
-                            homeContainer.addView(wv)
+                        if (widgetView == null) {
+                            failWidgetPlacement(item.appWidgetId, "Widget could not be displayed")
+                            return@createWidgetView
                         }
+                        val wv = widgetView
+                        wv.layoutParams = FrameLayout.LayoutParams(spanX * cellWidth, spanY * cellHeight).apply {
+                            leftMargin = item.cellX.coerceAtLeast(0) * cellWidth
+                            topMargin = item.cellY.coerceAtLeast(0) * cellHeight
+                        }
+                        wv.setOnLongClickListener {
+                            showHomeOptionsMenu(wv)
+                            true
+                        }
+                        homeContainer.addView(wv)
                     }
                 }
                 is ItemInfo.Folder -> {
@@ -650,6 +661,24 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
             }
         }
         updatePageIndicator()
+    }
+
+    private fun sanitizeLayoutItems(items: List<ItemInfo>): List<ItemInfo> = items.filter { item ->
+        when (item) {
+            is ItemInfo.Widget -> {
+                val valid = item.appWidgetId >= 0 && widgetHost.isWidgetValid(item.appWidgetId)
+                if (!valid) widgetHost.deleteAppWidgetId(item.appWidgetId)
+                valid
+            }
+            is ItemInfo.Folder -> !isBrokenWidgetPlaceholder(item)
+            else -> true
+        }
+    }
+
+    private fun isBrokenWidgetPlaceholder(item: ItemInfo.Folder): Boolean {
+        val title = item.title.trim().lowercase()
+        return item.items.isEmpty() && title.contains("widget") &&
+                (title.contains("could") || title.contains("error") || title.contains("fail"))
     }
 
     private fun createAppIconView(
@@ -730,51 +759,71 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
     private fun animateLaunchHandoff(view: View?) {
         if (view == null) return
         launchSourceView = view
+        view.pivotX = view.width / 2f
+        view.pivotY = view.height / 2f
         val generation = motionGeneration
         view.animate().cancel()
         view.animate()
             .scaleX(0.92f)
             .scaleY(0.92f)
             .alpha(0.78f)
-            .translationY(-dpToPx(2).toFloat())
             .setDuration(120)
             .withEndAction {
                 if (generation != motionGeneration || launchSourceView !== view) return@withEndAction
-                view.animate()
-                    .scaleX(1f)
-                    .scaleY(1f)
-                    .alpha(1f)
-                    .translationY(0f)
-                    .setDuration(180)
-                    .setInterpolator(DecelerateInterpolator())
-                    .start()
+                view.scaleX = 1f
+                view.scaleY = 1f
+                view.alpha = 1f
             }
             .start()
     }
 
     private fun createLaunchOptions(sourceView: View?): ActivityOptions? {
+        val validSource = sourceView?.takeIf {
+            it.isShown && it.width > 0 && it.height > 0
+        }
         return try {
-            if (sourceView != null && sourceView.isShown && sourceView.width > 0 && sourceView.height > 0) {
+            if (validSource != null) {
+                validSource.pivotX = validSource.width / 2f
+                validSource.pivotY = validSource.height / 2f
                 try {
                     ActivityOptions.makeClipRevealAnimation(
-                        sourceView,
+                        validSource,
                         0,
                         0,
-                        sourceView.width,
-                        sourceView.height
+                        validSource.width,
+                        validSource.height
                     )
                 } catch (t: Throwable) {
                     Log.w("DdexLauncher", "Clip reveal unavailable; using scale-up", t)
                     ActivityOptions.makeScaleUpAnimation(
-                        sourceView,
+                        validSource,
                         0,
                         0,
-                        sourceView.width,
-                        sourceView.height
+                        validSource.width,
+                        validSource.height
                     )
                 }
             } else {
-                ActivityOptions.makeCustomAnimation(this, android.R.anim.fade_in, android.R.anim.fade_out)
+                val fallback = when {
+                    ::launcherRoot.isInitialized && canAnimateView(launcherRoot) -> launcherRoot
+                    canAnimateView(window.decorView) -> window.decorView
+                    else -> null
+                }
+                if (fallback != null) {
+                    ActivityOptions.makeScaleUpAnimation(
+                        fallback,
+                        0,
+                        0,
+                        fallback.width,
+                        fallback.height
+                    )
+                } else {
+                    ActivityOptions.makeCustomAnimation(
+                        this,
+                        android.R.anim.fade_in,
+                        android.R.anim.fade_out
+                    )
+                }
             }
         } catch (t: Throwable) {
             Log.w("DdexLauncher", "Unable to create launch animation", t)
@@ -898,6 +947,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         popup.menu.add("Add Widget")
         popup.menu.add("Settings")
         popup.menu.add("Set Default Wallpaper")
+        popup.menu.add("Pick from Gallery")
         popup.menu.add("Add Page")
         popup.menu.add("Remove Empty Page")
         popup.menu.add("Set Default Page")
@@ -923,6 +973,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
                 "Add Widget" -> showWidgetPicker()
                 "Settings" -> startActivity(Intent(this, SettingsActivity::class.java))
                 "Set Default Wallpaper" -> applyDefaultWallpaper()
+                "Pick from Gallery" -> pickFromGallery()
                 "Add Page" -> addHomePage()
                 "Remove Empty Page" -> removeEmptyPage()
                 "Set Default Page" -> {
@@ -1006,8 +1057,24 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
 
     private fun failWidgetPlacement(appWidgetId: Int, message: String) {
         widgetHost.deleteAppWidgetId(appWidgetId)
+        removeSavedWidget(appWidgetId)
         if (pendingWidgetAppWidgetId == appWidgetId) clearPendingWidget()
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun removeSavedWidget(appWidgetId: Int) {
+        try {
+            val items = settings.loadLayout()
+            val remaining = items.filterNot { item ->
+                item is ItemInfo.Widget && item.appWidgetId == appWidgetId
+            }
+            if (remaining.size != items.size) {
+                settings.saveLayout(remaining)
+                if (::homeContainer.isInitialized) renderHomeItems(remaining)
+            }
+        } catch (t: Throwable) {
+            Log.w("DdexLauncher", "Unable to remove broken widget entry", t)
+        }
     }
 
     private fun resetHomeLayout() {
@@ -1026,38 +1093,33 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         }
     }
 
-    private fun maybeOfferDefaultWallpaper() {
-        if (safeMode || settings.hasOfferedDefaultWallpaper || isFinishing || isDestroyed) return
-        settings.hasOfferedDefaultWallpaper = true
-        val hasLiveWallpaper = try {
-            android.app.WallpaperManager.getInstance(this).wallpaperInfo != null
-        } catch (t: Throwable) {
-            false
-        }
-        if (hasLiveWallpaper) return
-        try {
-            androidx.appcompat.app.AlertDialog.Builder(this)
-                .setTitle("Default wallpaper")
-                .setMessage("Use the bundled dark wallpaper?")
-                .setPositiveButton("Set Default Wallpaper") { _, _ -> applyDefaultWallpaper() }
-                .setNegativeButton("Not now", null)
-                .show()
-        } catch (t: Throwable) {
-            Log.w("DdexLauncher", "Unable to show wallpaper offer", t)
+    private fun maybeApplyDefaultWallpaper() {
+        if (safeMode || settings.hasOfferedDefaultWallpaper || settings.isLayoutUserModified ||
+            isFinishing || isDestroyed
+        ) return
+        val hasSavedLayout = settings.loadLayout().isNotEmpty()
+        if (hasSavedLayout || settings.hasInitializedDefaultLayout && !defaultLayoutCreated) return
+        applyDefaultWallpaper(automatic = true)
+    }
+
+    private fun applyDefaultWallpaper(automatic: Boolean = false) {
+        val applied = WallpaperHelper.applyDefaultWallpaper(this)
+        if (applied) settings.hasOfferedDefaultWallpaper = true
+        if (!automatic || !applied) {
+            Toast.makeText(
+                this,
+                if (applied) "Default wallpaper applied" else "Could not apply wallpaper",
+                Toast.LENGTH_SHORT
+            ).show()
         }
     }
 
-    private fun applyDefaultWallpaper() {
+    private fun pickFromGallery() {
         try {
-            android.app.WallpaperManager.getInstance(this).setResource(R.drawable.default_wallpaper)
-            settings.hasOfferedDefaultWallpaper = true
-            Toast.makeText(this, "Default wallpaper applied", Toast.LENGTH_SHORT).show()
-        } catch (e: Exception) {
-            Log.w("DdexLauncher", "Unable to apply default wallpaper", e)
-            Toast.makeText(this, "Could not apply wallpaper", Toast.LENGTH_SHORT).show()
+            wallpaperPicker.launch("image/*")
         } catch (t: Throwable) {
-            Log.w("DdexLauncher", "Unable to apply default wallpaper", t)
-            Toast.makeText(this, "Could not apply wallpaper", Toast.LENGTH_SHORT).show()
+            Log.w("DdexLauncher", "Unable to open gallery picker", t)
+            Toast.makeText(this, "Gallery picker is unavailable", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -1699,7 +1761,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         view.scaleX = 0.94f
         view.scaleY = 0.94f
         view.alpha = 0.82f
-        view.translationY = dpToPx(8).toFloat()
+        view.translationY = 0f
         val scaleXSpring = SpringAnimation(view, DynamicAnimation.SCALE_X, 1f)
         scaleXSpring.addEndListener { _, _, _, _ ->
             if (generation == motionGeneration) view.scaleX = 1f
@@ -1733,7 +1795,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         ) {
             return false
         }
-        view.animate().alpha(1f).translationY(0f).setDuration(240).withEndAction {
+        view.animate().alpha(1f).setDuration(240).withEndAction {
             if (generation != motionGeneration) return@withEndAction
             view.alpha = 1f
             view.translationY = 0f
@@ -1755,9 +1817,6 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
     private fun resetHomeMotion() {
         motionGeneration++
         cleanupLaunchOverlay()
-        val page = pageSpring
-        pageSpring = null
-        page?.cancel()
         returnSprings.forEach { it.cancel() }
         returnSprings.clear()
         if (::homeContainer.isInitialized) {
@@ -1784,7 +1843,6 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
 
     private fun changePage(targetPage: Int, animate: Boolean = true) {
         if (targetPage !in 0 until totalPages || targetPage == currentPage) return
-        val direction = if (targetPage > currentPage) 1 else -1
         resetHomeMotion()
         currentPage = targetPage
         settings.activePage = targetPage
@@ -1794,33 +1852,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
             return
         }
         renderHomeItems(settings.loadLayout())
-        if (!animate || !canAnimateView(homeContainer)) {
-            resetHomeMotion()
-            return
-        }
-        val generation = motionGeneration
-        val startX = direction * homeContainer.width.toFloat()
-        val minX = minOf(0f, startX)
-        val maxX = maxOf(0f, startX)
-        homeContainer.translationX = startX
-        homeContainer.alpha = 0.45f
-        val spring = SpringAnimation(homeContainer, DynamicAnimation.TRANSLATION_X, 0f)
-        spring.addEndListener { _, _, _, _ ->
-            if (generation != motionGeneration || pageSpring !== spring) return@addEndListener
-            homeContainer.translationX = 0f
-            homeContainer.alpha = 1f
-            pageSpring = null
-        }
-        pageSpring = spring
-        val started = startSpringSafely(
-            spring = spring,
-            targetValue = 0f,
-            minValue = minX,
-            maxValue = maxX,
-            currentValue = startX,
-            onFailure = { resetHomeMotion() }
-        )
-        if (started) homeContainer.animate().alpha(1f).setDuration(240).start()
+        animatePageEntrance(animate)
     }
 
     private fun addHomePage(animate: Boolean = true) {
@@ -1835,33 +1867,34 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
             return
         }
         renderHomeItems(items)
-        if (animate && canAnimateView(homeContainer)) {
-            resetHomeMotion()
-            val generation = motionGeneration
-            val startX = homeContainer.width.toFloat()
-            homeContainer.translationX = startX
-            homeContainer.alpha = 0.45f
-            val spring = SpringAnimation(homeContainer, DynamicAnimation.TRANSLATION_X, 0f)
-            spring.addEndListener { _, _, _, _ ->
-                if (generation != motionGeneration || pageSpring !== spring) return@addEndListener
-                homeContainer.translationX = 0f
-                homeContainer.alpha = 1f
-                pageSpring = null
-            }
-            pageSpring = spring
-            val started = startSpringSafely(
-                spring = spring,
-                targetValue = 0f,
-                minValue = 0f,
-                maxValue = startX,
-                currentValue = startX,
-                onFailure = { resetHomeMotion() }
-            )
-            if (started) homeContainer.animate().alpha(1f).setDuration(240).start()
-        } else {
-            resetHomeMotion()
-        }
+        animatePageEntrance(animate)
         Toast.makeText(this, "Page added", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun animatePageEntrance(animate: Boolean) {
+        if (!animate || !canAnimateView(homeContainer)) {
+            resetHomeMotion()
+            return
+        }
+        homeContainer.animate().cancel()
+        homeContainer.pivotX = homeContainer.width / 2f
+        homeContainer.pivotY = homeContainer.height / 2f
+        homeContainer.scaleX = 0.96f
+        homeContainer.scaleY = 0.96f
+        homeContainer.alpha = 0.45f
+        val generation = motionGeneration
+        homeContainer.animate()
+            .scaleX(1f)
+            .scaleY(1f)
+            .alpha(1f)
+            .setDuration(220)
+            .withEndAction {
+                if (generation != motionGeneration) return@withEndAction
+                homeContainer.scaleX = 1f
+                homeContainer.scaleY = 1f
+                homeContainer.alpha = 1f
+            }
+            .start()
     }
 
     private fun removeEmptyPage() {
@@ -2229,7 +2262,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
     }
 
     override fun onStop() {
-        cleanupLaunchOverlay()
+        resetHomeMotion()
         super.onStop()
     }
 
@@ -2253,9 +2286,17 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         widgetHost.startListening()
         when (requestCode) {
             WidgetHost.REQUEST_BIND_APPWIDGET -> {
-                val appWidgetId = pendingWidgetAppWidgetId
+                val appWidgetId = pendingWidgetAppWidgetId.takeIf { it != -1 }
+                    ?: data?.getIntExtra(
+                        android.appwidget.AppWidgetManager.EXTRA_APPWIDGET_ID,
+                        -1
+                    ) ?: -1
                 val info = pendingWidgetProviderInfo
-                if (appWidgetId == -1 || info == null) return
+                if (appWidgetId == -1) return
+                if (info == null) {
+                    failWidgetPlacement(appWidgetId, "Widget binding state was lost")
+                    return
+                }
                 if (resultCode == RESULT_OK) {
                     continueWidgetBinding(appWidgetId, info)
                 } else {
@@ -2263,9 +2304,17 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
                 }
             }
             WidgetHost.REQUEST_CONFIGURE_APPWIDGET -> {
-                val appWidgetId = pendingWidgetAppWidgetId
+                val appWidgetId = pendingWidgetAppWidgetId.takeIf { it != -1 }
+                    ?: data?.getIntExtra(
+                        android.appwidget.AppWidgetManager.EXTRA_APPWIDGET_ID,
+                        -1
+                    ) ?: -1
                 val info = pendingWidgetProviderInfo
-                if (appWidgetId == -1 || info == null) return
+                if (appWidgetId == -1) return
+                if (info == null) {
+                    failWidgetPlacement(appWidgetId, "Widget configuration state was lost")
+                    return
+                }
                 if (resultCode == RESULT_OK) {
                     addWidgetToGrid(appWidgetId, info.provider)
                 } else {
@@ -2282,9 +2331,28 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
                     return
                 }
                 widgetHost.handlePickWidgetResult(resultCode, data) { appWidgetId, provider ->
-                    if (appWidgetId != -1 && provider != null) {
-                        pendingWidgetAppWidgetId = appWidgetId
-                        addWidgetToGrid(appWidgetId, provider)
+                    if (appWidgetId == -1) return@handlePickWidgetResult
+                    if (provider == null) {
+                        failWidgetPlacement(appWidgetId, "Widget selection was not completed")
+                        return@handlePickWidgetResult
+                    }
+                    val info = widgetHost.getInstalledWidgetProviders()
+                        .firstOrNull { it.provider == provider }
+                    if (info == null) {
+                        failWidgetPlacement(appWidgetId, "Widget provider is unavailable")
+                        return@handlePickWidgetResult
+                    }
+                    pendingWidgetAppWidgetId = appWidgetId
+                    pendingWidgetProviderInfo = info
+                    val bound = widgetHost.bindAppWidgetIdIfAllowed(
+                        appWidgetId,
+                        provider,
+                        Bundle()
+                    )
+                    if (bound && widgetHost.getWidgetInfo(appWidgetId) != null) {
+                        continueWidgetBinding(appWidgetId, info)
+                    } else if (!widgetHost.startBindWidgetIntent(this, appWidgetId, provider)) {
+                        failWidgetPlacement(appWidgetId, "Unable to open widget approval")
                     }
                 }
             }
@@ -2334,7 +2402,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
                         appWidgetId = appWidgetId,
                         providerName = provider
                     )
-                    val items = settings.loadLayout().toMutableList()
+                    val items = sanitizeLayoutItems(settings.loadLayout()).toMutableList()
                     items.add(widgetItem)
                     val normalized = GridPlacement.normalize(
                         items,

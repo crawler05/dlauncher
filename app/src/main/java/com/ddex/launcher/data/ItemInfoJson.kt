@@ -121,6 +121,7 @@ object ItemInfoJson {
                     items = items
                 )
             }
+            "error", "placeholder", "widget_error" -> null
             else -> null
         }
     }
