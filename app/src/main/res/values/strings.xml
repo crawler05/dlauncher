@@ -3,4 +3,5 @@
     <string name="app_name">ddex launcher</string>
     <string name="settings_title">Settings</string>
     <string name="search_hint">Search apps…</string>
+    <string name="accessibility_service_description">Optional ddex launcher global actions. Disabled until enabled in Settings.</string>
 </resources>

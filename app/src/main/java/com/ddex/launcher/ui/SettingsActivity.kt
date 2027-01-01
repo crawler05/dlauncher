@@ -12,6 +12,8 @@ import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import com.ddex.launcher.R
 import com.ddex.launcher.data.LauncherSettings
+import com.ddex.launcher.gestures.HyperOsHelper
+import com.ddex.launcher.gestures.LauncherAccessibilityService
 import com.google.gson.Gson
 
 /**
@@ -47,6 +49,17 @@ class SettingsActivity : AppCompatActivity() {
 
         // Gesture toggles
         setupBoolToggle(R.id.toggle_double_tap_lock, settings.doubleTapLockEnabled) { settings.doubleTapLockEnabled = it }
+        setupBoolToggle(R.id.toggle_builtin_gestures, settings.builtInGesturesEnabled) { enabled ->
+            settings.builtInGesturesEnabled = enabled
+            updateBuiltInGestureStatus()
+            if (enabled && !LauncherAccessibilityService.isServiceEnabled(this)) {
+                showAccessibilityGuidance()
+            }
+        }
+        findViewById<Button>(R.id.btn_builtin_gesture_help)?.setOnClickListener {
+            showBuiltInGestureHelp()
+        }
+        updateBuiltInGestureStatus()
 
         // Widget settings
         setupBoolToggle(R.id.toggle_widget_snap, settings.widgetResizeSnap) { settings.widgetResizeSnap = it }
@@ -182,6 +195,60 @@ class SettingsActivity : AppCompatActivity() {
                 "Could not apply wallpaper",
                 android.widget.Toast.LENGTH_SHORT
             ).show()
+        }
+    }
+
+    private fun updateBuiltInGestureStatus() {
+        val status = findViewById<TextView>(R.id.text_builtin_gesture_status) ?: return
+        status.text = when {
+            !settings.builtInGesturesEnabled -> "Disabled"
+            LauncherAccessibilityService.isServiceEnabled(this) -> "Enabled"
+            else -> "On; enable the accessibility service"
+        }
+    }
+
+    private fun showAccessibilityGuidance() {
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("Accessibility access")
+            .setMessage("Enable ddex launcher in Accessibility settings to allow optional Back, Home, and Recents actions.")
+            .setPositiveButton("Open Settings") { _, _ -> openAccessibilitySettings() }
+            .setNegativeButton("Not now", null)
+            .show()
+    }
+
+    private fun showBuiltInGestureHelp() {
+        val serviceState = if (LauncherAccessibilityService.isServiceEnabled(this)) {
+            "enabled"
+        } else {
+            "not enabled"
+        }
+        val message = "Built-in gestures: ${if (settings.builtInGesturesEnabled) "on" else "off"}\n" +
+                "Accessibility service: $serviceState\n\n${HyperOsHelper.guidance()}"
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("Accessibility / HyperOS")
+            .setMessage(message)
+            .setPositiveButton("Accessibility Settings") { _, _ -> openAccessibilitySettings() }
+            .setNeutralButton("App Settings") { _, _ -> openAppDetails() }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun openAccessibilitySettings() {
+        try {
+            startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        } catch (e: Exception) {
+            android.widget.Toast.makeText(this, "Accessibility settings are unavailable", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun openAppDetails() {
+        try {
+            startActivity(Intent(
+                android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:$packageName")
+            ))
+        } catch (e: Exception) {
+            android.widget.Toast.makeText(this, "App settings are unavailable", android.widget.Toast.LENGTH_SHORT).show()
         }
     }
 

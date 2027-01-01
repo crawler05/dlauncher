@@ -132,6 +132,27 @@
             android:textColor="@color/text_primary" />
 
         <Switch
+            android:id="@+id/toggle_builtin_gestures"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Built-in Gestures (Accessibility)"
+            android:textColor="@color/text_primary" />
+
+        <TextView
+            android:id="@+id/text_builtin_gesture_status"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Disabled"
+            android:textColor="@color/text_secondary"
+            android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/btn_builtin_gesture_help"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Accessibility / HyperOS Help" />
+
+        <Switch
             android:id="@+id/toggle_widget_snap"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

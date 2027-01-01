@@ -107,6 +107,8 @@ class AppDragController(context: Context, private val callback: Callback) {
         return false
     }
 
+    fun isLongPressActive(): Boolean = longPressTriggered || dragging
+
     fun cancel() {
         if (dragging) {
             val event = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)

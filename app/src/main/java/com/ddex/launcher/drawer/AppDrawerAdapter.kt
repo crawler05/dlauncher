@@ -42,11 +42,10 @@ class AppDrawerAdapter(
         private val labelView: TextView = itemView.findViewById(R.id.app_label)
 
         fun bind(appInfo: AppInfo) {
-            val override = settings.getOverrideFor(appInfo.componentName.flattenToString())
             iconView.setImageDrawable(
                 appInfo.icon ?: ContextCompat.getDrawable(context, android.R.drawable.sym_def_app_icon)
             )
-            labelView.text = override?.customLabel ?: appInfo.displayLabel
+            labelView.text = settings.resolveAppLabel(appInfo)
             labelView.visibility = if (settings.showLabels) View.VISIBLE else View.GONE
             labelView.maxLines = 1
             labelView.ellipsize = android.text.TextUtils.TruncateAt.END

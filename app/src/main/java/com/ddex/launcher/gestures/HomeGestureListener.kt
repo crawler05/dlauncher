@@ -33,8 +33,8 @@ class HomeGestureListener(
         velocityY: Float
     ): Boolean {
         if (e1 == null) return false
-        val deltaX = e2.x - e1.x
-        val deltaY = e2.y - e1.y
+        val deltaX = e2.rawX - e1.rawX
+        val deltaY = e2.rawY - e1.rawY
         val absDeltaX = kotlin.math.abs(deltaX)
         val absDeltaY = kotlin.math.abs(deltaY)
 

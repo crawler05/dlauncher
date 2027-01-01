@@ -1,5 +1,6 @@
 package com.ddex.launcher.data
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.SharedPreferences
 import com.google.gson.Gson
@@ -65,6 +66,10 @@ class LauncherSettings(context: Context) {
     var doubleTapLockEnabled: Boolean
         get() = prefs.getBoolean("double_tap_lock", false)
         set(value) = prefs.edit().putBoolean("double_tap_lock", value).apply()
+
+    var builtInGesturesEnabled: Boolean
+        get() = prefs.getBoolean("built_in_gestures_enabled", false)
+        set(value) = prefs.edit().putBoolean("built_in_gestures_enabled", value).apply()
 
     var animationSpeed: Float
         get() = prefs.getFloat("animation_speed", 1.0f)
@@ -199,6 +204,9 @@ class LauncherSettings(context: Context) {
         return getAppOverrides()[packageName]
     }
 
+    fun getOverrideFor(component: ComponentName): AppOverride? =
+        getOverrideFor(component.flattenToString())
+
     fun setOverrideFor(packageName: String, override: AppOverride?) {
         val all = getAppOverrides().toMutableMap()
         if (override == null) {
@@ -207,6 +215,15 @@ class LauncherSettings(context: Context) {
             all[packageName] = override
         }
         saveAppOverrides(all)
+    }
+
+    fun setOverrideFor(component: ComponentName, override: AppOverride?) {
+        setOverrideFor(component.flattenToString(), override)
+    }
+
+    fun resolveAppLabel(app: AppInfo): String {
+        val customLabel = getOverrideFor(app.componentName)?.customLabel?.trim().orEmpty()
+        return customLabel.ifEmpty { app.label }
     }
 
     // Layout persistence
@@ -267,6 +284,7 @@ class LauncherSettings(context: Context) {
             swipeUpAction = swipeUpAction,
             swipeDownAction = swipeDownAction,
             doubleTapLockEnabled = doubleTapLockEnabled,
+            builtInGesturesEnabled = builtInGesturesEnabled,
             animationSpeed = animationSpeed,
             selectedIconPack = selectedIconPack,
             widgetResizeSnap = widgetResizeSnap,
@@ -296,6 +314,7 @@ class LauncherSettings(context: Context) {
             swipeUpAction = backup.swipeUpAction
             swipeDownAction = backup.swipeDownAction
             doubleTapLockEnabled = backup.doubleTapLockEnabled
+            builtInGesturesEnabled = backup.builtInGesturesEnabled
             animationSpeed = backup.animationSpeed
             selectedIconPack = backup.selectedIconPack
             widgetResizeSnap = backup.widgetResizeSnap
@@ -334,6 +353,7 @@ class LauncherSettings(context: Context) {
         val swipeUpAction: String = "app_drawer",
         val swipeDownAction: String = "notification_shade",
         val doubleTapLockEnabled: Boolean = false,
+        val builtInGesturesEnabled: Boolean = false,
         val animationSpeed: Float = 1.0f,
         val selectedIconPack: String? = null,
         val widgetResizeSnap: Boolean = true,

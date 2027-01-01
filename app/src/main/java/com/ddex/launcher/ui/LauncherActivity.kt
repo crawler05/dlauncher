@@ -11,7 +11,9 @@ import android.text.InputType
 import android.util.Log
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
@@ -47,6 +49,7 @@ import com.ddex.launcher.icons.IconPackLoader
 import com.ddex.launcher.icons.IconPackManager
 import com.ddex.launcher.widgets.WidgetHost
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallback, AppDragController.Callback {
 
@@ -80,6 +83,8 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
     private var returnAnimationPending = false
     private var motionGeneration = 0
     private var drawerSpring: SpringAnimation? = null
+    private var drawerMinY = 0f
+    private var drawerMaxY = 0f
     private var pageSpring: SpringAnimation? = null
     private val returnSprings = mutableListOf<SpringAnimation>()
     private var launchSourceView: View? = null
@@ -94,6 +99,12 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
     private var dragTargetDockIndex: Int? = null
     private var dragTargetValid = false
     private var dragEdgeHandled = false
+    private var gestureDownX = 0f
+    private var gestureDownY = 0f
+    private var drawerDragging = false
+    private var drawerDragStartY = 0f
+    private var drawerDragStartVisible = false
+    private var velocityTracker: VelocityTracker? = null
 
     private val homeGestureListener by lazy { HomeGestureListener(this, this) }
     private val dragController by lazy { AppDragController(this, this) }
@@ -151,6 +162,9 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         homeSearch = findViewById(R.id.home_search)
         dockContainer = findViewById(R.id.dock_container)
         drawerContainer = findViewById(R.id.drawer_container)
+        drawerContainer.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            updateDrawerTravelBounds()
+        }
         drawerRecycler = findViewById(R.id.drawer_recycler)
         drawerSearch = findViewById(R.id.drawer_search)
         appStatus = findViewById(R.id.app_status)
@@ -198,16 +212,119 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         if (safeMode || !::homeContainer.isInitialized) return super.dispatchTouchEvent(ev)
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
             resetInterruptedMotion()
+            drawerDragging = false
+            gestureDownX = ev.rawX
+            gestureDownY = ev.rawY
+            velocityTracker?.recycle()
+            velocityTracker = VelocityTracker.obtain()
             trackHomeGestures = shouldTrackGesture(ev)
             gestureStartedOnDrawerList = drawerVisible && isInside(drawerRecycler, ev)
         }
-        if (trackHomeGestures && dragSource == null) homeGestureListener.onTouchEvent(ev)
+        velocityTracker?.addMovement(ev)
+        if (drawerDragging) {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_MOVE -> updateDrawerDrag(ev)
+                MotionEvent.ACTION_UP -> {
+                    cancelDrawerChildTouch(ev)
+                    finishDrawerDrag(cancelled = false)
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    cancelDrawerChildTouch(ev)
+                    finishDrawerDrag(cancelled = true)
+                }
+            }
+            if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
+                trackHomeGestures = false
+                gestureStartedOnDrawerList = false
+                velocityTracker?.recycle()
+                velocityTracker = null
+                return true
+            }
+            return true
+        }
+        if (trackHomeGestures && dragSource == null) {
+            homeGestureListener.onTouchEvent(ev)
+            if (ev.actionMasked == MotionEvent.ACTION_MOVE && maybeStartDrawerDrag(ev)) {
+                updateDrawerDrag(ev)
+                return true
+            }
+        }
         val handled = super.dispatchTouchEvent(ev)
         if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
             trackHomeGestures = false
             gestureStartedOnDrawerList = false
+            velocityTracker?.recycle()
+            velocityTracker = null
         }
         return handled
+    }
+
+    private fun maybeStartDrawerDrag(event: MotionEvent): Boolean {
+        if (drawerDragging || dragSource != null || dragController.isLongPressActive()) return false
+        val slop = ViewConfiguration.get(this).scaledTouchSlop
+        val deltaX = event.rawX - gestureDownX
+        val deltaY = event.rawY - gestureDownY
+        if (abs(deltaY) <= slop || abs(deltaY) <= abs(deltaX)) return false
+        if (!drawerVisible && deltaY >= 0) return false
+        if (drawerVisible && deltaY <= 0) return false
+        if (drawerVisible && gestureStartedOnDrawerList && drawerRecycler.canScrollVertically(-1)) {
+            return false
+        }
+        val travel = drawerTravelHeight()
+        if (travel <= 0) return false
+        val wasVisible = drawerVisible
+        val spring = drawerSpring
+        drawerSpring = null
+        spring?.cancel()
+        drawerContainer.animate().cancel()
+        dragController.cancel()
+        drawerDragging = true
+        drawerDragStartVisible = wasVisible
+        drawerDragStartY = if (wasVisible) {
+            drawerContainer.translationY.coerceIn(0f, travel.toFloat())
+        } else {
+            travel.toFloat()
+        }
+        if (!wasVisible) {
+            drawerVisible = true
+            drawerContainer.visibility = View.VISIBLE
+            drawerContainer.translationY = travel.toFloat()
+            drawerContainer.alpha = 0f
+        }
+        return true
+    }
+
+    private fun updateDrawerDrag(event: MotionEvent) {
+        val travel = drawerTravelHeight().toFloat().coerceAtLeast(1f)
+        val translation = (drawerDragStartY + event.rawY - gestureDownY).coerceIn(0f, travel)
+        drawerContainer.translationY = translation
+        drawerContainer.alpha = (1f - translation / travel).coerceIn(0f, 1f)
+    }
+
+    private fun finishDrawerDrag(cancelled: Boolean) {
+        if (!drawerDragging) return
+        drawerDragging = false
+        val tracker = velocityTracker
+        tracker?.computeCurrentVelocity(1000)
+        val velocityY = tracker?.yVelocity ?: 0f
+        val travel = drawerTravelHeight().toFloat().coerceAtLeast(1f)
+        val show = if (cancelled) {
+            drawerDragStartVisible
+        } else {
+            when {
+                velocityY < -1000f -> true
+                velocityY > 1000f -> false
+                else -> drawerContainer.translationY < travel / 2f
+            }
+        }
+        toggleDrawer(show, if (cancelled) 0f else velocityY)
+    }
+
+    private fun cancelDrawerChildTouch(event: MotionEvent) {
+        val cancelEvent = MotionEvent.obtain(event)
+        cancelEvent.action = MotionEvent.ACTION_CANCEL
+        super.dispatchTouchEvent(cancelEvent)
+        cancelEvent.recycle()
     }
 
     private fun shouldTrackGesture(event: MotionEvent): Boolean {
@@ -384,16 +501,16 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
     }
 
     private fun resolveAppInfo(appInfo: AppInfo): AppInfo {
-        val override = settings.getOverrideFor(appInfo.componentName.flattenToString()) ?: return appInfo
+        val override = settings.getOverrideFor(appInfo.componentName)
         return appInfo.copy(
-            customLabel = override.customLabel ?: appInfo.customLabel,
-            customIconPackage = override.customIconPackage ?: appInfo.customIconPackage,
-            isHidden = override.hidden
+            customLabel = override?.customLabel?.trim()?.takeIf { it.isNotEmpty() },
+            customIconPackage = override?.customIconPackage,
+            isHidden = override?.hidden == true
         )
     }
 
     private fun isAppHidden(component: ComponentName): Boolean =
-        settings.getOverrideFor(component.flattenToString())?.hidden == true
+        settings.getOverrideFor(component)?.hidden == true
 
     private fun currentPageId(): Int {
         val order = settings.ensurePageOrder(settings.loadLayout())
@@ -543,7 +660,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         container.addView(iconView)
         if (settings.showLabels) {
             container.addView(TextView(this).apply {
-                text = resolvedApp.displayLabel
+                text = settings.resolveAppLabel(resolvedApp)
                 textSize = settings.labelSizeSp.toFloat()
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
@@ -758,18 +875,20 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
     }
 
     private fun renameApp(component: ComponentName) {
-        val input = EditText(this)
-        input.hint = "New label"
+        val input = EditText(this).apply {
+            hint = "New label"
+            setText(settings.getOverrideFor(component)?.customLabel.orEmpty())
+            setSelection(text.length)
+        }
         androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle("Rename app")
             .setView(input)
             .setPositiveButton("Save") { _, _ ->
-                val pkg = component.flattenToString()
-                val override = settings.getOverrideFor(pkg) ?: LauncherSettings.AppOverride()
-                settings.setOverrideFor(pkg, override.copy(customLabel = input.text.toString()))
+                val label = input.text.toString().trim()
+                val override = settings.getOverrideFor(component) ?: LauncherSettings.AppOverride()
+                settings.setOverrideFor(component, override.copy(customLabel = label.ifEmpty { null }))
                 settings.markLayoutUserModified()
-                loadDock()
-                loadHomeScreen()
+                refreshAppOverrideViews()
             }
             .setNegativeButton("Cancel", null)
             .show()
@@ -783,12 +902,11 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
                 .setTitle("Change icon")
                 .setItems(labels) { _, which ->
                     val iconPackage = if (which == 0) null else packs.getOrNull(which - 1)?.packageName
-                    val pkg = component.flattenToString()
-                    val override = settings.getOverrideFor(pkg) ?: LauncherSettings.AppOverride()
-                    settings.setOverrideFor(pkg, override.copy(customIconPackage = iconPackage))
+                    val override = settings.getOverrideFor(component) ?: LauncherSettings.AppOverride()
+                    settings.setOverrideFor(component, override.copy(customIconPackage = iconPackage))
                     settings.markLayoutUserModified()
+                    refreshAppOverrideViews()
                     loadDock()
-                    loadHomeScreen()
                 }
                 .setNegativeButton("Cancel", null)
                 .show()
@@ -796,12 +914,21 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
     }
 
     private fun hideApp(component: ComponentName) {
-        val pkg = component.flattenToString()
-        val override = settings.getOverrideFor(pkg) ?: LauncherSettings.AppOverride()
-        settings.setOverrideFor(pkg, override.copy(hidden = true))
+        val override = settings.getOverrideFor(component) ?: LauncherSettings.AppOverride()
+        settings.setOverrideFor(component, override.copy(hidden = true))
         settings.markLayoutUserModified()
-        loadDock()
-        loadHomeScreen()
+        refreshAppOverrideViews()
+    }
+
+    private fun refreshAppOverrideViews() {
+        allApps = allApps.map(::resolveAppInfo).filterNot { it.isHidden }
+        renderDock()
+        if (::drawerSearch.isInitialized) {
+            filterApps(drawerSearch.text?.toString().orEmpty())
+        }
+        if (dragSource?.kind != AppDragController.Kind.HOME) {
+            renderHomeItems(settings.loadLayout())
+        }
     }
 
     private fun removeFromHome(component: ComponentName?, itemId: Long? = null) {
@@ -1100,19 +1227,20 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
     private fun filterApps(query: String) {
         if (!::drawerAdapter.isInitialized || !::appStatus.isInitialized) return
         val normalized = query.trim()
-        val filtered = if (normalized.isEmpty()) allApps else allApps.filter { app ->
-            app.displayLabel.contains(normalized, ignoreCase = true) ||
+        val visibleApps = allApps.filterNot { it.isHidden }
+        val filtered = if (normalized.isEmpty()) visibleApps else visibleApps.filter { app ->
+            settings.resolveAppLabel(app).contains(normalized, ignoreCase = true) ||
                     app.packageName.contains(normalized, ignoreCase = true)
         }
         drawerAdapter.submitList(filtered)
         appStatus.text = if (normalized.isEmpty()) {
-            "${allApps.size} apps loaded"
+            "${visibleApps.size} apps loaded"
         } else {
-            "${filtered.size} of ${allApps.size} apps match"
+            "${filtered.size} of ${visibleApps.size} apps match"
         }
-        reloadApps.visibility = if (allApps.isEmpty()) View.VISIBLE else View.GONE
+        reloadApps.visibility = if (visibleApps.isEmpty()) View.VISIBLE else View.GONE
         if (::homeEmptyState.isInitialized) {
-            val empty = allApps.isEmpty()
+            val empty = visibleApps.isEmpty()
             homeEmptyState.visibility = if (empty) View.VISIBLE else View.GONE
             homeEmptyText.text = if (empty) "0 apps loaded" else ""
             homeReloadApps.visibility = if (empty) View.VISIBLE else View.GONE
@@ -1156,17 +1284,57 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         }
     }
 
+    private fun drawerTravelHeight(): Int {
+        if (!::drawerContainer.isInitialized) return 0
+        drawerContainer.height.takeIf { it > 0 }?.let { return it }
+        return (drawerContainer.parent as? View)?.height?.takeIf { it > 0 } ?: 0
+    }
+
+    private fun updateDrawerTravelBounds() {
+        if (!::drawerContainer.isInitialized) return
+        val travel = drawerTravelHeight()
+        if (travel <= 0) {
+            drawerMinY = 0f
+            drawerMaxY = 0f
+            return
+        }
+        drawerMinY = 0f
+        drawerMaxY = travel.toFloat()
+        if (drawerSpring != null) {
+            settleDrawerImmediately()
+        } else {
+            drawerContainer.translationY = drawerContainer.translationY.coerceIn(drawerMinY, drawerMaxY)
+        }
+    }
+
     private fun toggleDrawer(show: Boolean, velocityY: Float = 0f) {
+        if (!::drawerContainer.isInitialized || safeMode) return
         val previousSpring = drawerSpring
         drawerSpring = null
         previousSpring?.cancel()
         drawerContainer.animate().cancel()
         drawerVisible = show
         if (show) drawerContainer.visibility = View.VISIBLE
-        val targetY = if (show) 0f else drawerContainer.height.takeIf { it > 0 }?.toFloat()
-            ?: resources.displayMetrics.heightPixels.toFloat()
+        if (drawerTravelHeight() <= 0) {
+            drawerContainer.post {
+                if (!::drawerContainer.isInitialized || safeMode || drawerVisible != show) return@post
+                if (drawerTravelHeight() > 0) toggleDrawer(show, velocityY) else settleDrawerImmediately()
+            }
+            return
+        }
+        updateDrawerTravelBounds()
+        val minY = drawerMinY
+        val maxY = drawerMaxY.coerceAtLeast(minY)
+        if (maxY <= minY) {
+            settleDrawerImmediately()
+            return
+        }
+        val targetY = (if (show) minY else maxY).coerceIn(minY, maxY)
+        drawerContainer.translationY = drawerContainer.translationY.coerceIn(minY, maxY)
         val spring = SpringAnimation(drawerContainer, DynamicAnimation.TRANSLATION_Y, targetY)
-        spring.spring = SpringForce().apply {
+        spring.spring = SpringForce(targetY).apply {
+            minValue = minY
+            maxValue = maxY
             stiffness = SpringForce.STIFFNESS_MEDIUM
             dampingRatio = SpringForce.DAMPING_RATIO_NO_BOUNCY
         }
@@ -1179,7 +1347,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
                 drawerContainer.visibility = View.VISIBLE
             } else {
                 drawerContainer.visibility = View.GONE
-                drawerSearch.clearFocus()
+                if (::drawerSearch.isInitialized) drawerSearch.clearFocus()
             }
             drawerSpring = null
         }
@@ -1205,7 +1373,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
             drawerContainer.translationY = 0f
         } else {
             drawerContainer.alpha = 0f
-            drawerContainer.translationY = drawerContainer.height.takeIf { it > 0 }?.toFloat()
+            drawerContainer.translationY = drawerTravelHeight().takeIf { it > 0 }?.toFloat()
                 ?: resources.displayMetrics.heightPixels.toFloat()
             drawerContainer.visibility = View.GONE
             if (::drawerSearch.isInitialized) drawerSearch.clearFocus()
@@ -1744,6 +1912,9 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
 
     override fun onPause() {
         if (::homeContainer.isInitialized && ::homeContent.isInitialized) {
+            if (drawerDragging) finishDrawerDrag(cancelled = true)
+            velocityTracker?.recycle()
+            velocityTracker = null
             returnAnimationPending = true
             dragController.cancel()
             resetHomeMotion()
