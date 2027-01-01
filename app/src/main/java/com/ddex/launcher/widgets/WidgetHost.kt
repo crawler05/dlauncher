@@ -3,6 +3,7 @@ package com.ddex.launcher.widgets
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetHostView
 import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
 import android.content.Context
 import android.os.Build
 import android.os.Bundle
@@ -141,6 +142,20 @@ class WidgetHost(
         } catch (t: Throwable) {
             Log.w(TAG, "Unable to delete widget ID", t)
         }
+    }
+
+    fun getInstalledWidgetProviders(): List<AppWidgetProviderInfo> = try {
+        appWidgetManager.installedProviders.sortedWith(
+            compareBy<AppWidgetProviderInfo> { info ->
+                if (info.provider.packageName.lowercase().contains("google")) 0 else 1
+            }.thenBy { info -> info.label?.toString().orEmpty() }
+        )
+    } catch (e: Exception) {
+        Log.w(TAG, "Unable to list widget providers", e)
+        emptyList()
+    } catch (t: Throwable) {
+        Log.w(TAG, "Unable to list widget providers", e)
+        emptyList()
     }
 
     fun findGoogleWidgetProvider(): android.content.ComponentName? = try {

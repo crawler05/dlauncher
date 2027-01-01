@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.text.InputType
 import android.util.Log
 import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
 import android.view.View
 import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.InputMethodManager
@@ -23,6 +24,9 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.updatePadding
 import androidx.core.widget.doOnTextChanged
 import androidx.core.content.ContextCompat
+import androidx.dynamicanimation.animation.DynamicAnimation
+import androidx.dynamicanimation.animation.SpringAnimation
+import androidx.dynamicanimation.animation.SpringForce
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -74,6 +78,9 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
     private var safeMode = false
     private var crashDialogShowing = false
     private var defaultLayoutInProgress = false
+    private var drawerSpring: SpringAnimation? = null
+    private var trackHomeGestures = false
+    private var gestureStartedOnDrawerList = false
 
     private val homeGestureListener by lazy {
         HomeGestureListener(this, this)
@@ -120,7 +127,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         } catch (e: Exception) {
             handleInitializationFailure("apps", e)
         }
-        observeDrawerDrag()
+        homeContainer.post { maybeOfferDefaultWallpaper() }
     }
 
     private fun initViews() {
@@ -146,7 +153,10 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
             context = this,
             settings = settings,
             initialList = emptyList(),
-            onAppClick = { appInfo -> launchApp(appInfo) }
+            onAppClick = { appInfo -> launchApp(appInfo) },
+            onAppLongClick = { appInfo ->
+                showHomeOptionsMenu(drawerContainer, appInfo.componentName)
+            }
         )
         drawerRecycler.adapter = drawerAdapter
 
@@ -155,13 +165,16 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
             context = this,
             settings = settings,
             initialList = emptyList(),
-            onAppClick = { appInfo -> launchApp(appInfo) }
+            onAppClick = { appInfo -> launchApp(appInfo) },
+            onAppLongClick = { appInfo ->
+                showHomeOptionsMenu(dockRecycler, appInfo.componentName)
+            }
         )
         dockRecycler.adapter = dockAdapter
 
-        homeContainer.setOnTouchListener { _, ev ->
-            homeGestureListener.onTouchEvent(ev)
-            false
+        homeContainer.setOnLongClickListener {
+            showHomeOptionsMenu(homeContainer)
+            true
         }
 
         homeSearch.setOnClickListener { openDrawerAndFocusSearch() }
@@ -181,6 +194,40 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         searchBar.visibility = if (settings.showSearchBar) View.VISIBLE else View.GONE
         dockRecycler.visibility = if (settings.showDock) View.VISIBLE else View.GONE
         drawerRecycler.visibility = View.VISIBLE
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (safeMode || !::homeContainer.isInitialized) return super.dispatchTouchEvent(ev)
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            trackHomeGestures = shouldTrackGesture(ev)
+            gestureStartedOnDrawerList = drawerVisible && isInside(drawerRecycler, ev)
+        }
+        if (trackHomeGestures) {
+            homeGestureListener.onTouchEvent(ev)
+        }
+        val handled = super.dispatchTouchEvent(ev)
+        if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
+            trackHomeGestures = false
+            gestureStartedOnDrawerList = false
+        }
+        return handled
+    }
+
+    private fun shouldTrackGesture(event: MotionEvent): Boolean {
+        if (drawerVisible) {
+            return !isInside(drawerSearch, event) && !isInside(reloadApps, event)
+        }
+        return isInside(homeContainer, event) && !isInside(homeEmptyState, event)
+    }
+
+    private fun isInside(view: View, event: MotionEvent): Boolean {
+        if (view.visibility != View.VISIBLE) return false
+        val location = IntArray(2)
+        view.getLocationOnScreen(location)
+        val x = event.rawX
+        val y = event.rawY
+        return x >= location[0] && x < location[0] + view.width &&
+                y >= location[1] && y < location[1] + view.height
     }
 
     private fun applyWindowInsets() {
@@ -270,7 +317,15 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
                         appInfo = googleApp
                     )
                 } else {
-                    Log.d("DdexLauncher", "Google widget unavailable; using home search slot")
+                    items += ItemInfo.Folder(
+                        id = baseId,
+                        cellX = 0,
+                        cellY = 0,
+                        spanX = columns.coerceAtMost(4),
+                        spanY = rows.coerceAtMost(2),
+                        page = 0,
+                        title = "Google Search"
+                    )
                 }
             }
 
@@ -363,6 +418,8 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
                 logModuleFailure("layout", e)
             }
         }
+        totalPages = (validItems.maxOfOrNull { it.page } ?: 0).plus(1).coerceAtLeast(1)
+        if (currentPage >= totalPages) currentPage = totalPages - 1
         homeContainer.removeAllViews()
         val cellWidth = homeContainer.width / columns
         val cellHeight = homeContainer.height / rows
@@ -396,11 +453,27 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
                                 leftMargin = item.cellX.coerceAtLeast(0) * cellWidth
                                 topMargin = item.cellY.coerceAtLeast(0) * cellHeight
                             }
+                            wv.setOnLongClickListener {
+                                showHomeOptionsMenu(wv)
+                                true
+                            }
                             homeContainer.addView(wv)
                         }
                     }
                 }
-                is ItemInfo.Folder -> Unit
+                is ItemInfo.Folder -> {
+                    val spanX = item.spanX.coerceAtLeast(1)
+                    val spanY = item.spanY.coerceAtLeast(1)
+                    val card = createFolderCard(item)
+                    card.layoutParams = FrameLayout.LayoutParams(
+                        spanX * cellWidth,
+                        spanY * cellHeight
+                    ).apply {
+                        leftMargin = item.cellX.coerceAtLeast(0) * cellWidth
+                        topMargin = item.cellY.coerceAtLeast(0) * cellHeight
+                    }
+                    homeContainer.addView(card)
+                }
             }
         }
         updatePageIndicator()
@@ -422,7 +495,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
             animateLaunchScale(container)
         }
         container.setOnLongClickListener {
-            showAppContextMenu(appInfo, componentName)
+            showHomeOptionsMenu(container, componentName)
             true
         }
 
@@ -450,6 +523,34 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         return container
     }
 
+    private fun createFolderCard(folder: ItemInfo.Folder): View {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = android.view.Gravity.CENTER
+            setBackgroundResource(R.drawable.search_bar_bg)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                if (folder.title == "Google Search") openGoogleSearch() else openDrawerAndFocusSearch()
+            }
+            setOnLongClickListener {
+                showHomeOptionsMenu(card)
+                true
+            }
+        }
+        card.addView(TextView(this).apply {
+            text = folder.title.ifEmpty { "Folder" }
+            textSize = 18f
+            setTextColor(ContextCompat.getColor(this@LauncherActivity, R.color.text_primary))
+        })
+        card.addView(TextView(this).apply {
+            text = "Tap to search"
+            textSize = 12f
+            setTextColor(ContextCompat.getColor(this@LauncherActivity, R.color.text_secondary))
+        })
+        return card
+    }
+
     private fun animateLaunchScale(view: View) {
         view.animate()
             .scaleX(0.85f)
@@ -466,27 +567,118 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
             .start()
     }
 
-    private fun showAppContextMenu(appInfo: AppInfo?, component: android.content.ComponentName) {
-        homeContainer.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-        val popup = android.widget.PopupMenu(this, homeContainer)
-        popup.menu.add("Rename")
-        popup.menu.add("Change Icon")
-        popup.menu.add("Hide App")
-        popup.menu.add("Remove from Home")
-        popup.menu.add("App Info")
-        popup.menu.add("Uninstall")
+    private fun showHomeOptionsMenu(anchor: View, component: android.content.ComponentName? = null) {
+        anchor.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        val popup = android.widget.PopupMenu(this, anchor)
+        popup.menu.add("Add Widget")
+        popup.menu.add("Settings")
+        popup.menu.add("Set Default Wallpaper")
+        popup.menu.add("Reset Layout")
+        if (component != null) {
+            popup.menu.add("Rename")
+            popup.menu.add("Change Icon")
+            popup.menu.add("Hide App")
+            popup.menu.add("Remove from Home")
+            popup.menu.add("App Info")
+            popup.menu.add("Uninstall")
+        }
         popup.setOnMenuItemClickListener { item ->
             when (item.title) {
-                "Rename" -> renameApp(component)
-                "Change Icon" -> changeAppIcon(component)
-                "Hide App" -> hideApp(component)
-                "Remove from Home" -> removeFromHome(component)
-                "App Info" -> openAppInfo(component)
-                "Uninstall" -> uninstallApp(component)
+                "Add Widget" -> showWidgetPicker()
+                "Settings" -> startActivity(Intent(this, SettingsActivity::class.java))
+                "Set Default Wallpaper" -> applyDefaultWallpaper()
+                "Reset Layout" -> resetHomeLayout()
+                "Rename" -> component?.let { renameApp(it) }
+                "Change Icon" -> component?.let { changeAppIcon(it) }
+                "Hide App" -> component?.let { hideApp(it) }
+                "Remove from Home" -> component?.let { removeFromHome(it) }
+                "App Info" -> component?.let { openAppInfo(it) }
+                "Uninstall" -> component?.let { uninstallApp(it) }
             }
             true
         }
         popup.show()
+    }
+
+    private fun showWidgetPicker() {
+        val providers = widgetHost.getInstalledWidgetProviders()
+        if (providers.isEmpty()) {
+            Toast.makeText(this, "No widgets available", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val labels = providers.map { info ->
+            info.label ?: info.provider.className
+        }.toTypedArray()
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("Add Widget")
+            .setItems(labels) { _, which -> addWidgetFromProvider(providers[which]) }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun addWidgetFromProvider(info: android.appwidget.AppWidgetProviderInfo) {
+        val appWidgetId = widgetHost.bindAppWidget(info.provider)
+        if (appWidgetId == null) {
+            Toast.makeText(
+                this,
+                "Widget binding needs approval; opening system picker",
+                Toast.LENGTH_SHORT
+            ).show()
+            widgetHost.startAddWidgetIntent(this, info.provider)
+            return
+        }
+        addWidgetToGrid(appWidgetId, info.provider)
+    }
+
+    private fun resetHomeLayout() {
+        try {
+            settings.loadLayout().filterIsInstance<ItemInfo.Widget>().forEach { widget ->
+                widgetHost.deleteAppWidgetId(widget.appWidgetId)
+            }
+            settings.resetLayoutToDefault()
+            loadHomeScreen()
+            loadDock()
+            Toast.makeText(this, "Layout reset to default", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Log.w("DdexLauncher", "Unable to reset layout", e)
+            Toast.makeText(this, "Could not reset layout", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun maybeOfferDefaultWallpaper() {
+        if (safeMode || settings.hasOfferedDefaultWallpaper || isFinishing || isDestroyed) return
+        settings.hasOfferedDefaultWallpaper = true
+        val hasLiveWallpaper = try {
+            android.app.WallpaperManager.getInstance(this).wallpaperInfo != null
+        } catch (t: Throwable) {
+            false
+        }
+        if (hasLiveWallpaper) return
+        try {
+            androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("Default wallpaper")
+                .setMessage("Use the bundled dark wallpaper?")
+                .setPositiveButton("Set Default Wallpaper") { _, _ -> applyDefaultWallpaper() }
+                .setNegativeButton("Not now", null)
+                .show()
+        } catch (t: Throwable) {
+            Log.w("DdexLauncher", "Unable to show wallpaper offer", t)
+        }
+    }
+
+    private fun applyDefaultWallpaper() {
+        try {
+            android.app.WallpaperManager.getInstance(this)
+                .setResource(R.drawable.default_wallpaper)
+            settings.hasOfferedDefaultWallpaper = true
+            Toast.makeText(this, "Default wallpaper applied", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Log.w("DdexLauncher", "Unable to apply default wallpaper", e)
+            Toast.makeText(this, "Could not apply wallpaper", Toast.LENGTH_SHORT).show()
+        } catch (t: Throwable) {
+            Log.w("DdexLauncher", "Unable to apply default wallpaper", t)
+            Toast.makeText(this, "Could not apply wallpaper", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun renameApp(component: android.content.ComponentName) {
@@ -600,6 +792,15 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         }
     }
 
+    private fun openGoogleSearch() {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://www.google.com/search?q=")))
+        } catch (t: Throwable) {
+            Log.w("DdexLauncher", "Unable to open Google Search", t)
+            openDrawerAndFocusSearch()
+        }
+    }
+
     private fun openDrawerAndFocusSearch() {
         if (!drawerVisible) {
             toggleDrawer(true)
@@ -629,24 +830,44 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         }
     }
 
-    private fun observeDrawerDrag() {
-        // Drawer drag handling would be set up here with touch coordinate tracking
-    }
-
-    private fun toggleDrawer(show: Boolean) {
-        drawerVisible = show
+    private fun toggleDrawer(show: Boolean, velocityY: Float = 0f) {
+        drawerSpring?.cancel()
         drawerContainer.animate().cancel()
+        drawerVisible = show
         if (show) {
             drawerContainer.visibility = View.VISIBLE
-            drawerContainer.alpha = 1f
-            drawerContainer.translationY = 0f
-            focusDrawerSearch()
-        } else {
-            drawerContainer.visibility = View.GONE
-            drawerContainer.alpha = 0f
-            drawerContainer.translationY = drawerContainer.height.toFloat()
-            drawerSearch.clearFocus()
         }
+        val targetY = if (show) {
+            0f
+        } else {
+            drawerContainer.height.takeIf { it > 0 }?.toFloat()
+                ?: resources.displayMetrics.heightPixels.toFloat()
+        }
+        val spring = SpringAnimation(drawerContainer, DynamicAnimation.TRANSLATION_Y, targetY)
+        spring.spring = SpringForce().apply {
+            stiffness = SpringForce.STIFFNESS_LOW
+            dampingRatio = SpringForce.DAMPING_RATIO_NO_BOUNCY
+        }
+        if (velocityY != 0f) {
+            spring.setStartVelocity(velocityY)
+        }
+        drawerSpring = spring
+        spring.start()
+        drawerContainer.animate()
+            .alpha(if (show) 1f else 0f)
+            .setDuration(200)
+            .withEndAction {
+                if (drawerVisible != show) return@withEndAction
+                drawerSpring?.cancel()
+                drawerContainer.translationY = targetY
+                if (show) {
+                    drawerContainer.visibility = View.VISIBLE
+                } else {
+                    drawerContainer.visibility = View.GONE
+                    drawerSearch.clearFocus()
+                }
+            }
+            .start()
     }
 
     private fun launchApp(appInfo: AppInfo) {
@@ -726,35 +947,45 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
     }
 
     // GestureCallback implementation
-    override fun onSwipeUp() {
+    override fun onSwipeUp(velocityY: Float) {
+        if (drawerVisible) return
         if (settings.swipeUpAction == "app_drawer") {
-            toggleDrawer(true)
+            toggleDrawer(true, velocityY)
         }
     }
 
-    override fun onSwipeDown() {
+    override fun onSwipeDown(velocityY: Float) {
+        if (drawerVisible) {
+            if (gestureStartedOnDrawerList && drawerRecycler.canScrollVertically(-1)) return
+            toggleDrawer(false, velocityY)
+            return
+        }
         when (settings.swipeDownAction) {
-            "notification_shade" -> {
-                try {
-                    val intent = Intent("android.intent.action.CLOSE_SYSTEM_DIALOGS")
-                    sendBroadcast(intent)
-                } catch (t: Throwable) {
-                    Log.w("DdexLauncher", "Unable to open system shade", t)
-                }
-            }
-            "search" -> toggleDrawer(true)
+            "notification_shade" -> openNotificationShade()
+            "search" -> toggleDrawer(true, velocityY)
+        }
+    }
+
+    private fun openNotificationShade() {
+        try {
+            val statusBarManager = getSystemService(Context.STATUS_BAR_SERVICE)
+                ?: return
+            statusBarManager.javaClass.getMethod("expandNotificationsPanel").invoke(statusBarManager)
+        } catch (t: Throwable) {
+            Log.w("DdexLauncher", "Unable to open system shade", t)
+            Toast.makeText(this, "Notification shade is not available", Toast.LENGTH_SHORT).show()
         }
     }
 
     override fun onSwipeLeft() {
-        if (currentPage < totalPages - 1) {
+        if (!drawerVisible && currentPage < totalPages - 1) {
             currentPage++
             renderHomeItems(settings.loadLayout())
         }
     }
 
     override fun onSwipeRight() {
-        if (currentPage > 0) {
+        if (!drawerVisible && currentPage > 0) {
             currentPage--
             renderHomeItems(settings.loadLayout())
         }
@@ -769,11 +1000,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         ).show()
     }
 
-    override fun onSingleTapConfirmed() {
-        if (drawerVisible) {
-            toggleDrawer(false)
-        }
-    }
+    override fun onSingleTapConfirmed() = Unit
 
     override fun onResume() {
         super.onResume()
@@ -816,10 +1043,13 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
 
     private fun addWidgetToGrid(appWidgetId: Int, provider: android.content.ComponentName) {
         try {
-            val info = widgetHost.getWidgetInfo(appWidgetId) ?: return
+            val info = widgetHost.getWidgetInfo(appWidgetId) ?: run {
+                widgetHost.deleteAppWidgetId(appWidgetId)
+                return
+            }
             val cellSize = dpToPx(40).coerceAtLeast(1)
-            val spanX = maxOf(1, info.minWidth / cellSize)
-            val spanY = maxOf(1, info.minHeight / cellSize)
+            val spanX = (info.minWidth / cellSize).coerceAtLeast(1)
+            val spanY = (info.minHeight / cellSize).coerceAtLeast(1)
             val widgetItem = ItemInfo.Widget(
                 id = System.currentTimeMillis(),
                 cellX = 0,
@@ -832,8 +1062,21 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
             )
             val items = settings.loadLayout().toMutableList()
             items.add(widgetItem)
-            settings.saveUserLayout(items)
-            renderHomeItems(items)
+            val normalized = GridPlacement.normalize(
+                items,
+                settings.gridColumns.coerceAtLeast(1),
+                settings.gridRows.coerceAtLeast(1)
+            )
+            val placed = normalized.any { item ->
+                item is ItemInfo.Widget && item.appWidgetId == appWidgetId
+            }
+            if (!placed) {
+                widgetHost.deleteAppWidgetId(appWidgetId)
+                Toast.makeText(this, "No space for widget", Toast.LENGTH_SHORT).show()
+                return
+            }
+            settings.saveUserLayout(normalized)
+            renderHomeItems(normalized)
         } catch (e: Exception) {
             logModuleFailure("widgets", e)
         } catch (e: OutOfMemoryError) {

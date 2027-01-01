@@ -164,7 +164,7 @@
             android:id="@+id/btn_default_wallpaper"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Default Wallpaper" />
+            android:text="Set Default Wallpaper" />
 
         <!-- About section -->
         <TextView

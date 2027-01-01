@@ -121,7 +121,7 @@ class SettingsActivity : AppCompatActivity() {
         androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle("Default wallpaper")
             .setView(imageView)
-            .setPositiveButton("Apply") { _, _ -> applyDefaultWallpaper() }
+            .setPositiveButton("Set Default Wallpaper") { _, _ -> applyDefaultWallpaper() }
             .setNegativeButton("Cancel", null)
             .show()
     }
@@ -130,12 +130,19 @@ class SettingsActivity : AppCompatActivity() {
         try {
             android.app.WallpaperManager.getInstance(this)
                 .setResource(R.drawable.default_wallpaper)
+            settings.hasOfferedDefaultWallpaper = true
             android.widget.Toast.makeText(
                 this,
                 "Default wallpaper applied",
                 android.widget.Toast.LENGTH_SHORT
             ).show()
         } catch (e: Exception) {
+            android.widget.Toast.makeText(
+                this,
+                "Could not apply wallpaper",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
+        } catch (t: Throwable) {
             android.widget.Toast.makeText(
                 this,
                 "Could not apply wallpaper",

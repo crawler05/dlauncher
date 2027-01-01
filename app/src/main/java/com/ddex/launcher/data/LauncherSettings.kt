@@ -93,6 +93,10 @@ class LauncherSettings(context: Context) {
         get() = prefs.getBoolean("layout_user_modified", false)
         set(value) = prefs.edit().putBoolean("layout_user_modified", value).apply()
 
+    var hasOfferedDefaultWallpaper: Boolean
+        get() = prefs.getBoolean("has_offered_default_wallpaper", false)
+        set(value) = prefs.edit().putBoolean("has_offered_default_wallpaper", value).apply()
+
     // Dock apps (component names as JSON)
     var dockApps: List<String>
         get() {
