@@ -1,0 +1,173 @@
+package com.ddex.launcher.ui
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.widget.Button
+import android.widget.CompoundButton
+import android.widget.Switch
+import android.widget.TextView
+import androidx.appcompat.app.AppCompatActivity
+import com.ddex.launcher.R
+import com.ddex.launcher.data.LauncherSettings
+import com.google.gson.Gson
+
+/**
+ * Settings activity with toggles for grid, appearance, gestures,
+ * icon packs, backup/restore, and about section.
+ */
+class SettingsActivity : AppCompatActivity() {
+
+    private lateinit var settings: LauncherSettings
+    private val gson = Gson()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        settings = LauncherSettings(this)
+        setContentView(R.layout.activity_settings)
+        initViews()
+    }
+
+    private fun initViews() {
+        // Grid settings
+        setupIntSetting(R.id.switch_grid_columns, settings.gridColumns, 4, 6) { settings.gridColumns = it }
+        setupIntSetting(R.id.switch_grid_rows, settings.gridRows, 4, 7) { settings.gridRows = it }
+        setupIntSetting(R.id.switch_drawer_columns, settings.drawerColumns, 3, 6) { settings.drawerColumns = it }
+        setupIntSetting(R.id.switch_icon_size, settings.iconSizeDp, 32, 72) { settings.iconSizeDp = it }
+        setupIntSetting(R.id.switch_label_size, settings.labelSizeSp, 10, 18) { settings.labelSizeSp = it }
+
+        // Visual toggles
+        setupBoolToggle(R.id.toggle_show_labels, settings.showLabels) { settings.showLabels = it }
+        setupBoolToggle(R.id.toggle_show_dock, settings.showDock) { settings.showDock = it }
+        setupBoolToggle(R.id.toggle_show_search, settings.showSearchBar) { settings.showSearchBar = it }
+        setupBoolToggle(R.id.toggle_dark_theme, settings.darkTheme) { settings.darkTheme = it }
+
+        // Gesture toggles
+        setupBoolToggle(R.id.toggle_double_tap_lock, settings.doubleTapLockEnabled) { settings.doubleTapLockEnabled = it }
+
+        // Widget settings
+        setupBoolToggle(R.id.toggle_widget_snap, settings.widgetResizeSnap) { settings.widgetResizeSnap = it }
+
+        // Buttons
+        findViewById<Button>(R.id.btn_set_default)?.setOnClickListener {
+            val intent = Intent("android.intent.action.ACTION_HOME_SETTINGS")
+            startActivity(intent)
+        }
+
+        findViewById<Button>(R.id.btn_export_backup)?.setOnClickListener {
+            exportBackup()
+        }
+
+        findViewById<Button>(R.id.btn_import_backup)?.setOnClickListener {
+            importBackup()
+        }
+
+        // About section links
+        setupLink(R.id.link_github, "https://github.com/crawler05")
+        setupLink(R.id.link_telegram, "https://t.me/addex_05")
+
+        // Version info
+        val versionName = try {
+            packageManager.getPackageInfo(packageName, 0).versionName
+        } catch (e: Exception) {
+            "1.0"
+        }
+        val versionCode = try {
+            val info = packageManager.getPackageInfo(packageName, 0)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                info.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                info.versionCode.toLong()
+            }
+        } catch (e: Exception) {
+            1L
+        }
+        findViewById<TextView>(R.id.text_version)?.text = "Version $versionName ($versionCode)"
+    }
+
+    private fun setupIntSetting(
+        switchId: Int,
+        currentValue: Int,
+        min: Int,
+        max: Int,
+        onChange: (Int) -> Unit
+    ) {
+        // For simplicity, using a Switch that cycles through values
+        // In a production app, this would be a SeekBar or NumberPicker
+        val switch = findViewById<Switch>(switchId) ?: return
+        switch.isChecked = currentValue > min
+        switch.setOnCheckedChangeListener { _, isChecked ->
+            val newValue = if (isChecked) max else min
+            onChange(newValue)
+        }
+    }
+
+    private fun setupBoolToggle(
+        switchId: Int,
+        currentValue: Boolean,
+        onChange: (Boolean) -> Unit
+    ) {
+        val switch = findViewById<Switch>(switchId) ?: return
+        switch.isChecked = currentValue
+        switch.setOnCheckedChangeListener { _, isChecked ->
+            onChange(isChecked)
+        }
+    }
+
+    private fun setupLink(textViewId: Int, url: String) {
+        val textView = findViewById<TextView>(textViewId) ?: return
+        textView.setOnClickListener {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+            startActivity(intent)
+        }
+    }
+
+    private fun exportBackup() {
+        val json = settings.exportBackup()
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/json"
+            putExtra(Intent.EXTRA_TITLE, "ddex_launcher_backup.json")
+        }
+        startActivityForResult(intent, REQUEST_EXPORT)
+        // Store pending JSON
+        pendingBackupJson = json
+    }
+
+    private var pendingBackupJson: String? = null
+
+    private fun importBackup() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/json"
+        }
+        startActivityForResult(intent, REQUEST_IMPORT)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK || data == null) return
+
+        when (requestCode) {
+            REQUEST_EXPORT -> {
+                pendingBackupJson?.let { json ->
+                    data.data?.let { uri ->
+                        contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray()) }
+                    }
+                }
+            }
+            REQUEST_IMPORT -> {
+                data.data?.let { uri ->
+                    val json = contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
+                    json?.let { settings.importBackup(it) }
+                }
+            }
+        }
+    }
+
+    companion object {
+        private const val REQUEST_EXPORT = 1001
+        private const val REQUEST_IMPORT = 1002
+    }
+}
