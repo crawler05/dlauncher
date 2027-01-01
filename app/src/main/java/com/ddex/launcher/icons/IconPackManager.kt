@@ -16,7 +16,7 @@ import java.io.InputStream
 class IconPackManager(private val context: Context) {
 
     private val packageManager: PackageManager = context.packageManager
-    private val iconCache = LruCache<String, Drawable>(maxSize = 200)
+    private val iconCache = LruCache<String, Drawable>(200)
 
     // Known icon pack intent actions
     private val iconPackActions = listOf(

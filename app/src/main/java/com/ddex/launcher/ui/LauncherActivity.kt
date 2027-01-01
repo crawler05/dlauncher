@@ -88,9 +88,12 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
 
         // Setup drawer
         drawerRecycler.layoutManager = GridLayoutManager(this, settings.drawerColumns)
-        drawerRecycler.adapter = AppDrawerAdapter(this, settings, emptyList()) { appInfo ->
-            launchApp(appInfo)
-        }
+        drawerRecycler.adapter = AppDrawerAdapter(
+            context = this,
+            settings = settings,
+            initialList = emptyList(),
+            onAppClick = { appInfo -> launchApp(appInfo) }
+        )
 
         // Setup dock
         dockRecycler.layoutManager = GridLayoutManager(this, 4, GridLayoutManager.HORIZONTAL, false)
@@ -125,7 +128,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
                 right = systemBars.right + displayCutout.right,
                 bottom = systemBars.bottom + displayCutout.bottom
             )
-            WindowInsetsCompat.toWindowInsets(insets)
+            insets
         }
     }
 
@@ -202,25 +205,24 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         updatePageIndicator()
     }
 
-    private fun createAppIconView(appInfo: AppInfo?, component: android.content.ComponentName): View {
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = android.view.Gravity.CENTER
-            isClickable = true
-            isFocusable = true
-            setOnClickListener {
-                val intent = Intent(Intent.ACTION_MAIN).apply {
-                    addCategory(Intent.CATEGORY_LAUNCHER)
-                    component = component
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                startActivity(intent)
-                animateLaunchScale(container)
+    private fun createAppIconView(appInfo: AppInfo?, componentName: android.content.ComponentName): View {
+        val container = LinearLayout(this)
+        container.orientation = LinearLayout.VERTICAL
+        container.gravity = android.view.Gravity.CENTER
+        container.isClickable = true
+        container.isFocusable = true
+        container.setOnClickListener {
+            val intent = Intent(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_LAUNCHER)
+                component = componentName
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            setOnLongClickListener {
-                showAppContextMenu(appInfo, component)
-                true
-            }
+            startActivity(intent)
+            animateLaunchScale(container)
+        }
+        container.setOnLongClickListener {
+            showAppContextMenu(appInfo, componentName)
+            true
         }
 
         val iconView = android.widget.ImageView(this).apply {
@@ -234,7 +236,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
 
         if (settings.showLabels) {
             val labelView = TextView(this).apply {
-                text = appInfo?.displayLabel ?: component.packageName
+                text = appInfo?.displayLabel ?: componentName.packageName
                 textSize = settings.labelSizeSp.toFloat()
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
@@ -262,7 +264,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
     }
 
     private fun showAppContextMenu(appInfo: AppInfo?, component: android.content.ComponentName) {
-        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        homeContainer.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         val popup = android.widget.PopupMenu(this, homeContainer)
         popup.menu.add("Rename")
         popup.menu.add("Change Icon")
@@ -460,7 +462,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
     }
 
     private fun addWidgetToGrid(appWidgetId: Int, provider: android.content.ComponentName) {
-        val info = widgetHost.getWidgetInfo(provider) ?: return
+        val info = widgetHost.getWidgetInfo(appWidgetId) ?: return
         val spanX = maxOf(1, info.minWidth / dpToPx(40))
         val spanY = maxOf(1, info.minHeight / dpToPx(40))
         val widgetItem = ItemInfo.Widget(

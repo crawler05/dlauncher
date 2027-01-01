@@ -79,7 +79,13 @@ class WidgetHost(
             }
         }
         try {
-            val view = host.createView(context, appWidgetId, options)
+            val info = appWidgetManager.getAppWidgetInfo(appWidgetId)
+            if (info == null) {
+                reply(null)
+                return
+            }
+            appWidgetManager.updateAppWidgetOptions(appWidgetId, options)
+            val view = host.createView(context, appWidgetId, info)
             reply(view)
         } catch (e: Exception) {
             reply(null)
@@ -91,7 +97,6 @@ class WidgetHost(
      */
     fun startAddWidgetIntent(activity: android.app.Activity, providerName: android.content.ComponentName? = null) {
         val intent = android.content.Intent(AppWidgetManager.ACTION_APPWIDGET_PICK)
-        intent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_HOST, hostId)
         if (providerName != null) {
             intent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, providerName)
         }
@@ -111,7 +116,7 @@ class WidgetHost(
             return
         }
         val appWidgetId = data.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, -1)
-        val provider = data.getParcelable<android.content.ComponentName>(
+        val provider = data.getParcelableExtra<android.content.ComponentName>(
             AppWidgetManager.EXTRA_APPWIDGET_PROVIDER
         )
         onResult(appWidgetId, provider)
@@ -127,8 +132,8 @@ class WidgetHost(
     /**
      * Get widget info (minWidth, minHeight, resize limits).
      */
-    fun getWidgetInfo(provider: android.content.ComponentName): android.appwidget.AppWidgetProviderInfo? {
-        return appWidgetManager.getReceiverInfo(provider, 0)
+    fun getWidgetInfo(appWidgetId: Int): android.appwidget.AppWidgetProviderInfo? {
+        return appWidgetManager.getAppWidgetInfo(appWidgetId)
     }
 
     /**
