@@ -88,6 +88,18 @@
             android:text="Show Dock"
             android:textColor="@color/text_primary" />
 
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Dock Slots"
+            android:textColor="@color/text_primary" />
+
+        <Spinner
+            android:id="@+id/spinner_dock_slots"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content" />
+
         <Switch
             android:id="@+id/toggle_show_search"
             android:layout_width="match_parent"

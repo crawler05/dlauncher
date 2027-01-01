@@ -14,16 +14,13 @@ import com.ddex.launcher.R
 import com.ddex.launcher.data.AppInfo
 import com.ddex.launcher.data.LauncherSettings
 
-/**
- * RecyclerView adapter for the app drawer and dock.
- * Supports instant search filtering via submitList with filtered data.
- */
 class AppDrawerAdapter(
     private val context: Context,
     private val settings: LauncherSettings,
     initialList: List<AppInfo>,
-    private val onAppClick: (AppInfo) -> Unit,
-    private val onAppLongClick: ((AppInfo) -> Unit)? = null
+    private val onAppClick: (AppInfo, View) -> Unit,
+    private val onAppLongClick: ((AppInfo, View) -> Unit)? = null,
+    private val onAppDrag: ((View, AppInfo) -> Unit)? = null
 ) : ListAdapter<AppInfo, AppDrawerAdapter.AppViewHolder>(AppDiffCallback()) {
 
     init {
@@ -45,11 +42,14 @@ class AppDrawerAdapter(
         private val labelView: TextView = itemView.findViewById(R.id.app_label)
 
         fun bind(appInfo: AppInfo) {
+            val override = settings.getOverrideFor(appInfo.componentName.flattenToString())
             iconView.setImageDrawable(
                 appInfo.icon ?: ContextCompat.getDrawable(context, android.R.drawable.sym_def_app_icon)
             )
-            labelView.text = appInfo.displayLabel
+            labelView.text = override?.customLabel ?: appInfo.displayLabel
             labelView.visibility = if (settings.showLabels) View.VISIBLE else View.GONE
+            labelView.maxLines = 1
+            labelView.ellipsize = android.text.TextUtils.TruncateAt.END
 
             val iconSize = (settings.iconSizeDp * context.resources.displayMetrics.density).toInt()
             val iconParams = iconView.layoutParams
@@ -60,11 +60,15 @@ class AppDrawerAdapter(
             }
 
             labelView.textSize = settings.labelSizeSp.toFloat()
-
-            itemView.setOnClickListener { onAppClick(appInfo) }
-            itemView.setOnLongClickListener {
-                onAppLongClick?.invoke(appInfo)
-                true
+            itemView.setOnClickListener { onAppClick(appInfo, itemView) }
+            if (onAppDrag != null) {
+                itemView.setOnLongClickListener(null)
+                onAppDrag.invoke(itemView, appInfo)
+            } else {
+                itemView.setOnLongClickListener {
+                    onAppLongClick?.invoke(appInfo, itemView)
+                    true
+                }
             }
         }
     }

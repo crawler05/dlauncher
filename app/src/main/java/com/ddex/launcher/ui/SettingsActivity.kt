@@ -3,8 +3,10 @@ package com.ddex.launcher.ui
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CompoundButton
+import android.widget.Spinner
 import android.widget.Switch
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
@@ -39,6 +41,7 @@ class SettingsActivity : AppCompatActivity() {
         // Visual toggles
         setupBoolToggle(R.id.toggle_show_labels, settings.showLabels) { settings.showLabels = it }
         setupBoolToggle(R.id.toggle_show_dock, settings.showDock) { settings.showDock = it }
+        setupDockSlotCount()
         setupBoolToggle(R.id.toggle_show_search, settings.showSearchBar) { settings.showSearchBar = it }
         setupBoolToggle(R.id.toggle_dark_theme, settings.darkTheme) { settings.darkTheme = it }
 
@@ -106,6 +109,35 @@ class SettingsActivity : AppCompatActivity() {
             1L
         }
         findViewById<TextView>(R.id.text_version)?.text = "Version $versionName ($versionCode)"
+    }
+
+    private fun setupDockSlotCount() {
+        val spinner = findViewById<Spinner>(R.id.spinner_dock_slots) ?: return
+        val adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_item,
+            (3..6).map { it.toString() }
+        )
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        spinner.adapter = adapter
+        spinner.setSelection(settings.dockSlotCount - 3)
+        spinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(
+                parent: android.widget.AdapterView<*>?,
+                view: android.view.View?,
+                position: Int,
+                id: Long
+            ) {
+                val count = position + 3
+                if (count == settings.dockSlotCount) return
+                val oldSlots = settings.dockSlots().toMutableList()
+                settings.dockSlotCount = count
+                while (oldSlots.size < count) oldSlots += null
+                settings.saveDockSlots(oldSlots)
+            }
+
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+        }
     }
 
     private fun showDefaultWallpaperPreview() {

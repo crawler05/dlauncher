@@ -82,8 +82,20 @@ class LauncherSettings(context: Context) {
 
     // Home page
     var defaultPage: Int
-        get() = prefs.getInt("default_page", 0)
-        set(value) = prefs.edit().putInt("default_page", value).apply()
+        get() = prefs.getInt("default_page", 0).coerceAtLeast(0)
+        set(value) = prefs.edit().putInt("default_page", value.coerceAtLeast(0)).apply()
+
+    var activePage: Int
+        get() = prefs.getInt("active_page", 0).coerceAtLeast(0)
+        set(value) = prefs.edit().putInt("active_page", value.coerceAtLeast(0)).apply()
+
+    var pageOrder: List<Int>
+        get() {
+            val json = prefs.getString("page_order", null) ?: return emptyList()
+            val type = object : TypeToken<List<Int>>() {}.type
+            return gson.fromJson(json, type).orEmpty().distinct()
+        }
+        set(value) = prefs.edit().putString("page_order", gson.toJson(value)).apply()
 
     var hasInitializedDefaultLayout: Boolean
         get() = prefs.getBoolean("has_initialized_default_layout", false)
@@ -97,14 +109,68 @@ class LauncherSettings(context: Context) {
         get() = prefs.getBoolean("has_offered_default_wallpaper", false)
         set(value) = prefs.edit().putBoolean("has_offered_default_wallpaper", value).apply()
 
-    // Dock apps (component names as JSON)
+    var dockSlotCount: Int
+        get() = prefs.getInt("dock_slot_count", 4).coerceIn(3, 6)
+        set(value) = prefs.edit().putInt("dock_slot_count", value.coerceIn(3, 6)).apply()
+
+    // Dock apps use empty strings for unoccupied slots so reordering is stable.
     var dockApps: List<String>
         get() {
             val json = prefs.getString("dock_apps", "[]") ?: "[]"
             val type = object : TypeToken<List<String>>() {}.type
-            return gson.fromJson(json, type) ?: emptyList()
+            return gson.fromJson(json, type).orEmpty()
         }
         set(value) = prefs.edit().putString("dock_apps", gson.toJson(value)).apply()
+
+    fun dockSlots(): List<String?> = List(dockSlotCount) { index ->
+        dockApps.getOrNull(index)?.takeIf { it.isNotEmpty() }
+    }
+
+    fun saveDockSlots(slots: List<String?>) {
+        dockApps = List(dockSlotCount) { index -> slots.getOrNull(index).orEmpty() }
+    }
+
+    fun ensurePageOrder(items: List<ItemInfo>): List<Int> {
+        val result = pageOrder.toMutableList()
+        if (result.isEmpty()) {
+            val lastPage = items.maxOfOrNull { it.page } ?: 0
+            for (page in 0..lastPage) result += page
+        }
+        items.map { it.page }.distinct().forEach { page ->
+            if (page !in result) result += page
+        }
+        if (result.isEmpty()) result += 0
+        if (result != pageOrder) pageOrder = result
+        return result
+    }
+
+    fun addPage(items: List<ItemInfo>): Int {
+        val order = ensurePageOrder(items).toMutableList()
+        val newPage = (order.maxOrNull() ?: -1) + 1
+        order += newPage
+        pageOrder = order
+        activePage = order.lastIndex
+        return newPage
+    }
+
+    fun removePage(page: Int, items: List<ItemInfo>): Boolean {
+        val order = pageOrder
+        if (order.size <= 1 || page !in order || items.any { it.page == page }) return false
+        val removedIndex = order.indexOf(page)
+        val newOrder = order.filterNot { it == page }
+        pageOrder = newOrder
+        activePage = when {
+            activePage == removedIndex -> removedIndex.coerceAtMost(newOrder.lastIndex)
+            activePage > removedIndex -> activePage - 1
+            else -> activePage
+        }
+        defaultPage = when {
+            defaultPage == removedIndex -> removedIndex.coerceAtMost(newOrder.lastIndex)
+            defaultPage > removedIndex -> defaultPage - 1
+            else -> defaultPage
+        }
+        return true
+    }
 
     // Per-app overrides stored as JSON in filesDir
     private val overridesFile = java.io.File(filesDir, "app_overrides.json")
@@ -174,7 +240,9 @@ class LauncherSettings(context: Context) {
             throw java.io.IOException("Could not delete saved layout")
         }
         defaultPage = 0
-        dockApps = emptyList()
+        activePage = 0
+        pageOrder = listOf(0)
+        dockApps = List(dockSlotCount) { "" }
         hasInitializedDefaultLayout = false
         isLayoutUserModified = false
     }
@@ -198,6 +266,9 @@ class LauncherSettings(context: Context) {
             selectedIconPack = selectedIconPack,
             widgetResizeSnap = widgetResizeSnap,
             defaultPage = defaultPage,
+            activePage = activePage,
+            pageOrder = ensurePageOrder(loadLayout()),
+            dockSlotCount = dockSlotCount,
             dockApps = dockApps,
             appOverrides = getAppOverrides(),
             layout = loadLayout()
@@ -224,9 +295,14 @@ class LauncherSettings(context: Context) {
             selectedIconPack = backup.selectedIconPack
             widgetResizeSnap = backup.widgetResizeSnap
             defaultPage = backup.defaultPage
+            activePage = backup.activePage
+            dockSlotCount = backup.dockSlotCount.coerceIn(3, 6)
+            pageOrder = backup.pageOrder.ifEmpty { listOf(0) }
             dockApps = backup.dockApps
             saveAppOverrides(backup.appOverrides)
             saveLayout(backup.layout)
+            ensurePageOrder(backup.layout)
+            saveDockSlots(dockSlots())
             true
         } catch (e: Exception) {
             false
@@ -256,6 +332,9 @@ class LauncherSettings(context: Context) {
         val selectedIconPack: String? = null,
         val widgetResizeSnap: Boolean = true,
         val defaultPage: Int = 0,
+        val activePage: Int = 0,
+        val pageOrder: List<Int> = listOf(0),
+        val dockSlotCount: Int = 4,
         val dockApps: List<String> = emptyList(),
         val appOverrides: Map<String, AppOverride> = emptyMap(),
         val layout: List<ItemInfo> = emptyList()
