@@ -1,11 +1,14 @@
 package com.ddex.launcher.ui
 
+import android.animation.ValueAnimator
 import android.app.ActivityOptions
 import android.content.ClipData
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Rect
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.text.InputType
 import android.util.Log
@@ -14,6 +17,7 @@ import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
@@ -90,6 +94,9 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
     private var pageSpring: SpringAnimation? = null
     private val returnSprings = mutableListOf<SpringAnimation>()
     private var launchSourceView: View? = null
+    private var returnSourceView: View? = null
+    private var launchOverlay: FrameLayout? = null
+    private var launchOverlayAnimator: ValueAnimator? = null
     private var trackHomeGestures = false
     private var gestureStartedOnDrawerList = false
     private var dragSource: AppDragController.Source? = null
@@ -710,11 +717,11 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         val generation = motionGeneration
         view.animate().cancel()
         view.animate()
-            .scaleX(0.88f)
-            .scaleY(0.88f)
-            .alpha(0.65f)
-            .translationY(-dpToPx(4).toFloat())
-            .setDuration(90)
+            .scaleX(0.92f)
+            .scaleY(0.92f)
+            .alpha(0.78f)
+            .translationY(-dpToPx(2).toFloat())
+            .setDuration(120)
             .withEndAction {
                 if (generation != motionGeneration || launchSourceView !== view) return@withEndAction
                 view.animate()
@@ -722,7 +729,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
                     .scaleY(1f)
                     .alpha(1f)
                     .translationY(0f)
-                    .setDuration(140)
+                    .setDuration(180)
                     .setInterpolator(DecelerateInterpolator())
                     .start()
             }
@@ -732,7 +739,24 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
     private fun createLaunchOptions(sourceView: View?): ActivityOptions? {
         return try {
             if (sourceView != null && sourceView.isShown && sourceView.width > 0 && sourceView.height > 0) {
-                ActivityOptions.makeScaleUpAnimation(sourceView, 0, 0, sourceView.width, sourceView.height)
+                try {
+                    ActivityOptions.makeClipRevealAnimation(
+                        sourceView,
+                        0,
+                        0,
+                        sourceView.width,
+                        sourceView.height
+                    )
+                } catch (t: Throwable) {
+                    Log.w("DdexLauncher", "Clip reveal unavailable; using scale-up", t)
+                    ActivityOptions.makeScaleUpAnimation(
+                        sourceView,
+                        0,
+                        0,
+                        sourceView.width,
+                        sourceView.height
+                    )
+                }
             } else {
                 ActivityOptions.makeCustomAnimation(this, android.R.anim.fade_in, android.R.anim.fade_out)
             }
@@ -740,6 +764,112 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
             Log.w("DdexLauncher", "Unable to create launch animation", t)
             null
         }
+    }
+
+    private fun captureGlobalRect(view: View?): Rect? {
+        if (view == null) return null
+        val rect = Rect()
+        return if (view.getGlobalVisibleRect(rect) && rect.width() > 0 && rect.height() > 0) {
+            rect
+        } else {
+            null
+        }
+    }
+
+    private fun intLerp(start: Int, end: Int, fraction: Float): Int =
+        (start + (end - start) * fraction).toInt()
+
+    private fun showLaunchOverlay(sourceView: View?, appInfo: AppInfo) {
+        cleanupLaunchOverlay()
+        if (!::launcherRoot.isInitialized || !canAnimateView(launcherRoot)) return
+        val rect = captureGlobalRect(sourceView) ?: return
+        val rootLocation = IntArray(2)
+        launcherRoot.getLocationOnScreen(rootLocation)
+        val startWidth = rect.width().coerceIn(1, launcherRoot.width)
+        val startHeight = rect.height().coerceIn(1, launcherRoot.height)
+        val startLeft = (rect.left - rootLocation[0]).coerceIn(
+            0,
+            (launcherRoot.width - startWidth).coerceAtLeast(0)
+        )
+        val startTop = (rect.top - rootLocation[1]).coerceIn(
+            0,
+            (launcherRoot.height - startHeight).coerceAtLeast(0)
+        )
+        val overlay = FrameLayout(this).apply {
+            setBackgroundColor(Color.argb(110, 0, 0, 0))
+            isClickable = true
+            isFocusable = true
+        }
+        val iconContainer = FrameLayout(this).apply {
+            background = GradientDrawable().apply {
+                cornerRadius = dpToPx(14).toFloat()
+                setColor(Color.rgb(38, 38, 38))
+            }
+            isClickable = false
+            isFocusable = false
+        }
+        val icon = ImageView(this).apply {
+            setImageDrawable(
+                appInfo.icon ?: ContextCompat.getDrawable(
+                    this@LauncherActivity,
+                    android.R.drawable.sym_def_app_icon
+                )
+            )
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setPadding(dpToPx(4), dpToPx(4), dpToPx(4), dpToPx(4))
+        }
+        iconContainer.addView(
+            icon,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        overlay.addView(
+            iconContainer,
+            FrameLayout.LayoutParams(startWidth, startHeight).apply {
+                leftMargin = startLeft
+                topMargin = startTop
+            }
+        )
+        launcherRoot.addView(
+            overlay,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        launchOverlay = overlay
+        overlay.alpha = 0f
+        val animator = ValueAnimator.ofFloat(0f, 1f)
+        animator.duration = 220
+        animator.interpolator = DecelerateInterpolator()
+        animator.addUpdateListener { animation ->
+            val fraction = animation.animatedFraction
+            val width = intLerp(startWidth, launcherRoot.width, fraction)
+            val height = intLerp(startHeight, launcherRoot.height, fraction)
+            val left = intLerp(startLeft, 0, fraction)
+            val top = intLerp(startTop, 0, fraction)
+            iconContainer.layoutParams = FrameLayout.LayoutParams(width, height).apply {
+                leftMargin = left
+                topMargin = top
+            }
+            (iconContainer.background as? GradientDrawable)?.cornerRadius =
+                intLerp(dpToPx(14), 0, fraction).toFloat()
+            overlay.alpha = fraction
+        }
+        launchOverlayAnimator = animator
+        animator.start()
+        launcherRoot.postDelayed({
+            if (launchOverlay === overlay) cleanupLaunchOverlay()
+        }, 500)
+    }
+
+    private fun cleanupLaunchOverlay() {
+        launchOverlayAnimator?.cancel()
+        launchOverlayAnimator = null
+        launchOverlay?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        launchOverlay = null
     }
 
     private fun showHomeOptionsMenu(
@@ -1438,13 +1568,18 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
             component = resolvedApp.componentName
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
+        resetHomeMotion()
+        returnSourceView = sourceView
         returnAnimationPending = true
         animateLaunchHandoff(sourceView)
+        showLaunchOverlay(sourceView, resolvedApp)
         val options = createLaunchOptions(sourceView)
         try {
             if (options != null) startActivity(intent, options.toBundle()) else startActivity(intent)
         } catch (t: Throwable) {
             returnAnimationPending = false
+            returnSourceView = null
+            cleanupLaunchOverlay()
             resetViewMotion(sourceView)
             Log.w("DdexLauncher", "Unable to launch app", t)
             Toast.makeText(this, "Could not open app", Toast.LENGTH_SHORT).show()
@@ -1523,52 +1658,71 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
     private fun animateLauncherReturn() {
         if (!::homeContent.isInitialized || safeMode) return
         returnAnimationPending = false
+        val targetView = returnSourceView
         resetHomeMotion()
         if (drawerVisible) toggleDrawer(false) else settleDrawerImmediately()
         if (!canAnimateView(homeContent)) {
             resetViewMotion(homeContent)
+            returnSourceView = null
             return
         }
         val generation = motionGeneration
-        homeContent.pivotX = homeContent.width / 2f
-        homeContent.pivotY = homeContent.height / 2f
-        homeContent.scaleX = 0.94f
-        homeContent.scaleY = 0.94f
-        homeContent.alpha = 0.55f
-        homeContent.translationY = dpToPx(8).toFloat()
-        val scaleXSpring = SpringAnimation(homeContent, DynamicAnimation.SCALE_X, 1f)
+        if (!animateReturnView(homeContent, generation)) return
+        if (::dockContainer.isInitialized && !animateReturnView(dockContainer, generation)) return
+        if (targetView != null && targetView.isAttachedToWindow && targetView.isShown) {
+            if (!animateReturnView(targetView, generation)) return
+        }
+        returnSourceView = null
+    }
+
+    private fun animateReturnView(view: View, generation: Int): Boolean {
+        if (generation != motionGeneration) return false
+        if (!canAnimateView(view)) return true
+        view.pivotX = view.width / 2f
+        view.pivotY = view.height / 2f
+        view.scaleX = 0.94f
+        view.scaleY = 0.94f
+        view.alpha = 0.82f
+        view.translationY = dpToPx(8).toFloat()
+        val scaleXSpring = SpringAnimation(view, DynamicAnimation.SCALE_X, 1f)
         scaleXSpring.addEndListener { _, _, _, _ ->
-            if (generation == motionGeneration) homeContent.scaleX = 1f
+            if (generation == motionGeneration) view.scaleX = 1f
         }
         returnSprings += scaleXSpring
-        val scaleXStarted = startSpringSafely(
-            spring = scaleXSpring,
-            targetValue = 1f,
-            minValue = 0.5f,
-            maxValue = 1.1f,
-            currentValue = homeContent.scaleX,
-            onFailure = { resetHomeMotion() }
-        )
-        if (!scaleXStarted) return
-        val scaleYSpring = SpringAnimation(homeContent, DynamicAnimation.SCALE_Y, 1f)
+        if (!startSpringSafely(
+                spring = scaleXSpring,
+                targetValue = 1f,
+                minValue = 0.5f,
+                maxValue = 1.1f,
+                currentValue = view.scaleX,
+                onFailure = { resetHomeMotion() }
+            )
+        ) {
+            return false
+        }
+        if (generation != motionGeneration) return false
+        val scaleYSpring = SpringAnimation(view, DynamicAnimation.SCALE_Y, 1f)
         scaleYSpring.addEndListener { _, _, _, _ ->
-            if (generation == motionGeneration) homeContent.scaleY = 1f
+            if (generation == motionGeneration) view.scaleY = 1f
         }
         returnSprings += scaleYSpring
-        val scaleYStarted = startSpringSafely(
-            spring = scaleYSpring,
-            targetValue = 1f,
-            minValue = 0.5f,
-            maxValue = 1.1f,
-            currentValue = homeContent.scaleY,
-            onFailure = { resetHomeMotion() }
-        )
-        if (!scaleYStarted) return
-        homeContent.animate().alpha(1f).translationY(0f).setDuration(240).withEndAction {
+        if (!startSpringSafely(
+                spring = scaleYSpring,
+                targetValue = 1f,
+                minValue = 0.5f,
+                maxValue = 1.1f,
+                currentValue = view.scaleY,
+                onFailure = { resetHomeMotion() }
+            )
+        ) {
+            return false
+        }
+        view.animate().alpha(1f).translationY(0f).setDuration(240).withEndAction {
             if (generation != motionGeneration) return@withEndAction
-            homeContent.alpha = 1f
-            homeContent.translationY = 0f
+            view.alpha = 1f
+            view.translationY = 0f
         }.start()
+        return true
     }
 
     private fun resetViewMotion(view: View?) {
@@ -1584,6 +1738,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
 
     private fun resetHomeMotion() {
         motionGeneration++
+        cleanupLaunchOverlay()
         val page = pageSpring
         pageSpring = null
         page?.cancel()
@@ -1597,7 +1752,12 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
             homeContent.animate().cancel()
             resetViewMotion(homeContent)
         }
+        if (::dockContainer.isInitialized) {
+            dockContainer.animate().cancel()
+            resetViewMotion(dockContainer)
+        }
         resetViewMotion(launchSourceView)
+        resetViewMotion(returnSourceView)
         launchSourceView = null
     }
 
@@ -2049,6 +2209,11 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         homeContainer.post {
             if (returnAnimationPending) animateLauncherReturn()
         }
+    }
+
+    override fun onStop() {
+        cleanupLaunchOverlay()
+        super.onStop()
     }
 
     override fun onPause() {
