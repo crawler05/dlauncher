@@ -4,10 +4,14 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.text.InputType
 import android.util.Log
 import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.animation.DecelerateInterpolator
+import android.view.inputmethod.InputMethodManager
+import android.widget.Button
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -15,7 +19,9 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.updatePadding
+import androidx.core.widget.doOnTextChanged
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -45,10 +51,19 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
     private lateinit var homeContainer: FrameLayout
     private lateinit var pageIndicator: LinearLayout
     private lateinit var searchBar: FrameLayout
+    private lateinit var homeSearch: EditText
     private lateinit var dockRecycler: RecyclerView
     private lateinit var drawerContainer: FrameLayout
     private lateinit var drawerRecycler: RecyclerView
-    private lateinit var drawerSearch: TextView
+    private lateinit var drawerSearch: EditText
+    private lateinit var drawerAdapter: AppDrawerAdapter
+    private lateinit var dockAdapter: AppDrawerAdapter
+    private lateinit var appStatus: TextView
+    private lateinit var reloadApps: Button
+    private lateinit var homeEmptyState: LinearLayout
+    private lateinit var homeEmptyText: TextView
+    private lateinit var homeReloadApps: Button
+    private var allApps: List<AppInfo> = emptyList()
 
     private var currentPage = 0
     private var totalPages = 1
@@ -108,41 +123,60 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         homeContainer = findViewById(R.id.home_container)
         pageIndicator = findViewById(R.id.page_indicator)
         searchBar = findViewById(R.id.search_bar)
+        homeSearch = findViewById(R.id.home_search)
         dockRecycler = findViewById(R.id.dock_recycler)
         drawerContainer = findViewById(R.id.drawer_container)
         drawerRecycler = findViewById(R.id.drawer_recycler)
         drawerSearch = findViewById(R.id.drawer_search)
+        appStatus = findViewById(R.id.app_status)
+        reloadApps = findViewById(R.id.reload_apps)
+        homeEmptyState = findViewById(R.id.home_empty_state)
+        homeEmptyText = findViewById(R.id.home_empty_text)
+        homeReloadApps = findViewById(R.id.home_reload_apps)
 
-        // Setup drawer
+        homeSearch.inputType = InputType.TYPE_CLASS_TEXT
+        drawerSearch.inputType = InputType.TYPE_CLASS_TEXT
+
         drawerRecycler.layoutManager = GridLayoutManager(this, settings.drawerColumns)
-        drawerRecycler.adapter = AppDrawerAdapter(
+        drawerAdapter = AppDrawerAdapter(
             context = this,
             settings = settings,
             initialList = emptyList(),
             onAppClick = { appInfo -> launchApp(appInfo) }
         )
+        drawerRecycler.adapter = drawerAdapter
 
-        // Setup dock
         dockRecycler.layoutManager = GridLayoutManager(this, 4, GridLayoutManager.HORIZONTAL, false)
+        dockAdapter = AppDrawerAdapter(
+            context = this,
+            settings = settings,
+            initialList = emptyList(),
+            onAppClick = { appInfo -> launchApp(appInfo) }
+        )
+        dockRecycler.adapter = dockAdapter
 
-        // Touch handling for gestures
         homeContainer.setOnTouchListener { _, ev ->
             homeGestureListener.onTouchEvent(ev)
             false
         }
 
-        // Search bar click
-        if (settings.showSearchBar) {
-            searchBar.setOnClickListener {
-                toggleDrawer(true)
-                drawerSearch.requestFocus()
-            }
-        } else {
-            searchBar.visibility = View.GONE
+        homeSearch.setOnClickListener { openDrawerAndFocusSearch() }
+        drawerSearch.setOnClickListener { showKeyboard(drawerSearch) }
+        drawerSearch.setOnFocusChangeListener { _, hasFocus ->
+            if (hasFocus) showKeyboard(drawerSearch)
         }
+        homeSearch.doOnTextChanged { text, _, _, _ ->
+            filterApps(text?.toString().orEmpty())
+        }
+        drawerSearch.doOnTextChanged { text, _, _, _ ->
+            filterApps(text?.toString().orEmpty())
+        }
+        reloadApps.setOnClickListener { loadDock() }
+        homeReloadApps.setOnClickListener { loadDock() }
 
-        // Dock visibility
+        searchBar.visibility = if (settings.showSearchBar) View.VISIBLE else View.GONE
         dockRecycler.visibility = if (settings.showDock) View.VISIBLE else View.GONE
+        drawerRecycler.visibility = View.VISIBLE
     }
 
     private fun applyWindowInsets() {
@@ -178,14 +212,18 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
     }
 
     private suspend fun createDefaultLayout() {
-        val apps = try {
-            iconPackLoader.loadInstalledApps()
-        } catch (e: Exception) {
-            logModuleFailure("apps", e)
-            return
-        } catch (e: OutOfMemoryError) {
-            logModuleFailure("apps", e)
-            return
+        val apps = if (allApps.isNotEmpty()) {
+            allApps
+        } else {
+            try {
+                iconPackLoader.loadInstalledApps()
+            } catch (e: Exception) {
+                logModuleFailure("apps", e)
+                return
+            } catch (e: OutOfMemoryError) {
+                logModuleFailure("apps", e)
+                return
+            }
         }
         val dockApps = apps.take(4)
         val items = dockApps.mapIndexed { index, app ->
@@ -400,11 +438,17 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
                 iconPackLoader.loadInstalledApps()
             } catch (e: Exception) {
                 logModuleFailure("apps", e)
+                allApps = emptyList()
+                filterApps("")
                 return@launch
             } catch (e: OutOfMemoryError) {
                 logModuleFailure("apps", e)
+                allApps = emptyList()
+                filterApps("")
                 return@launch
             }
+            allApps = apps
+            Log.d("DdexLauncher", "Loaded ${apps.size} launcher apps")
             try {
                 val dockComponents = settings.dockApps.mapNotNull { flat ->
                     apps.find { it.componentName.flattenToString() == flat }?.componentName
@@ -414,12 +458,71 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
                 } else {
                     apps.take(4)
                 }
-                (dockRecycler.adapter as? AppDrawerAdapter)?.submitList(dockItems)
+                dockAdapter.submitList(dockItems)
+                filterApps(drawerSearch.text?.toString().orEmpty())
+                if (settings.loadLayout().isEmpty()) {
+                    createDefaultLayout()
+                }
             } catch (e: Exception) {
                 logModuleFailure("dock", e)
             } catch (e: OutOfMemoryError) {
                 logModuleFailure("dock", e)
             }
+        }
+    }
+
+    private fun filterApps(query: String) {
+        if (!::drawerAdapter.isInitialized || !::appStatus.isInitialized) return
+        val normalized = query.trim()
+        val filtered = if (normalized.isEmpty()) {
+            allApps
+        } else {
+            allApps.filter { app ->
+                app.displayLabel.contains(normalized, ignoreCase = true) ||
+                        app.packageName.contains(normalized, ignoreCase = true)
+            }
+        }
+        drawerAdapter.submitList(filtered)
+        appStatus.text = if (normalized.isEmpty()) {
+            "${allApps.size} apps loaded"
+        } else {
+            "${filtered.size} of ${allApps.size} apps match"
+        }
+        reloadApps.visibility = if (allApps.isEmpty()) View.VISIBLE else View.GONE
+        if (::homeEmptyState.isInitialized) {
+            val empty = allApps.isEmpty()
+            homeEmptyState.visibility = if (empty) View.VISIBLE else View.GONE
+            homeEmptyText.text = if (empty) "0 apps loaded" else ""
+            homeReloadApps.visibility = if (empty) View.VISIBLE else View.GONE
+        }
+    }
+
+    private fun openDrawerAndFocusSearch() {
+        if (!drawerVisible) {
+            toggleDrawer(true)
+        }
+        focusDrawerSearch()
+    }
+
+    private fun focusDrawerSearch() {
+        if (!::drawerSearch.isInitialized || !drawerVisible) return
+        drawerSearch.isEnabled = true
+        drawerSearch.isFocusable = true
+        drawerSearch.isFocusableInTouchMode = true
+        drawerSearch.post {
+            drawerSearch.requestFocus()
+            showKeyboard(drawerSearch)
+        }
+    }
+
+    private fun showKeyboard(view: EditText) {
+        try {
+            view.requestFocus()
+            val inputMethodManager = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            inputMethodManager?.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT)
+            WindowInsetsControllerCompat(window, view).show(WindowInsetsCompat.Type.ime())
+        } catch (t: Throwable) {
+            Log.w("DdexLauncher", "Unable to show keyboard", t)
         }
     }
 
@@ -429,6 +532,11 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
 
     private fun toggleDrawer(show: Boolean) {
         drawerVisible = show
+        if (show && drawerContainer.visibility != View.VISIBLE) {
+            drawerContainer.visibility = View.VISIBLE
+            drawerContainer.alpha = 0f
+            drawerContainer.translationY = drawerContainer.height.toFloat()
+        }
         val targetAlpha = if (show) 1f else 0f
         val targetTranslation = if (show) 0f else drawerContainer.height.toFloat()
 
@@ -439,8 +547,10 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
             .setInterpolator(DecelerateInterpolator())
             .withEndAction {
                 drawerContainer.visibility = if (show) View.VISIBLE else View.GONE
+                if (show) focusDrawerSearch()
             }
             .start()
+        if (show) focusDrawerSearch()
     }
 
     private fun launchApp(appInfo: AppInfo) {

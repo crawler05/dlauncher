@@ -6,6 +6,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
@@ -44,7 +45,9 @@ class AppDrawerAdapter(
         private val labelView: TextView = itemView.findViewById(R.id.app_label)
 
         fun bind(appInfo: AppInfo) {
-            iconView.setImageDrawable(appInfo.icon)
+            iconView.setImageDrawable(
+                appInfo.icon ?: ContextCompat.getDrawable(context, android.R.drawable.sym_def_app_icon)
+            )
             labelView.text = appInfo.displayLabel
             labelView.visibility = if (settings.showLabels) View.VISIBLE else View.GONE
 
