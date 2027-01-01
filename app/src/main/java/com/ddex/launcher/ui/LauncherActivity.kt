@@ -677,7 +677,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
 
     private fun isBrokenWidgetPlaceholder(item: ItemInfo.Folder): Boolean {
         val title = item.title.trim().lowercase()
-        return item.items.isEmpty() && title.contains("widget") &&
+        return title.contains("widget") &&
                 (title.contains("could") || title.contains("error") || title.contains("fail"))
     }
 
