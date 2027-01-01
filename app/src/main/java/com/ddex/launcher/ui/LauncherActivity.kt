@@ -893,7 +893,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
                     return
                 }
                 val newPage = settings.addPage(items)
-                order = settings.pageOrder
+                order = settings.pageOrder.toMutableList()
                 pageIndex = order.indexOf(newPage).coerceAtLeast(0)
                 pageId = newPage
                 cell = GridPlacement.findFirstFreeCell(items, pageId, columns, rows) ?: (0 to 0)
@@ -911,7 +911,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
                     if (item.id == movingItem.id && item is ItemInfo.Shortcut) {
                         item.copy(appInfo = resolvedApp)
                     } else item
-                }
+                }.toMutableList()
             } else {
                 items += ItemInfo.Shortcut(
                     id = System.currentTimeMillis(),

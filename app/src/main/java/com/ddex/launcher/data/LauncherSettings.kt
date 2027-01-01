@@ -93,7 +93,8 @@ class LauncherSettings(context: Context) {
         get() {
             val json = prefs.getString("page_order", null) ?: return emptyList()
             val type = object : TypeToken<List<Int>>() {}.type
-            return gson.fromJson(json, type).orEmpty().distinct()
+            val pages: List<Int>? = gson.fromJson(json, type)
+            return pages.orEmpty().distinct()
         }
         set(value) = prefs.edit().putString("page_order", gson.toJson(value)).apply()
 
@@ -118,7 +119,8 @@ class LauncherSettings(context: Context) {
         get() {
             val json = prefs.getString("dock_apps", "[]") ?: "[]"
             val type = object : TypeToken<List<String>>() {}.type
-            return gson.fromJson(json, type).orEmpty()
+            val apps: List<String>? = gson.fromJson(json, type)
+            return apps.orEmpty()
         }
         set(value) = prefs.edit().putString("dock_apps", gson.toJson(value)).apply()
 

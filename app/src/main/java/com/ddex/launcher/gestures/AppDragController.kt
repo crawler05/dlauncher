@@ -72,7 +72,7 @@ class AppDragController(context: Context, private val callback: Callback) {
                 }
                 if (!dragging && moved) {
                     dragging = true
-                    view.requestDisallowInterceptTouchEvent(true)
+                    view.parent?.requestDisallowInterceptTouchEvent(true)
                     callback.onDragStarted(source, event)
                     return true
                 }
@@ -109,9 +109,9 @@ class AppDragController(context: Context, private val callback: Callback) {
 
     fun cancel() {
         if (dragging) {
-            activeView?.let { view ->
-                view.post { callback.onDragEnded(MotionEvent.obtain(0, 0, MotionEvent.ACTION_CANCEL), true) }
-            }
+            val event = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
+            callback.onDragEnded(event, true)
+            event.recycle()
         }
         reset()
     }
