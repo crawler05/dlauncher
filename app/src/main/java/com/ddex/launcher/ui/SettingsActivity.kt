@@ -62,6 +62,24 @@ class SettingsActivity : AppCompatActivity() {
             importBackup()
         }
 
+        findViewById<Button>(R.id.btn_reset_layout)?.setOnClickListener {
+            try {
+                settings.resetLayoutToDefault()
+                android.widget.Toast.makeText(
+                    this,
+                    "Layout reset to default",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+                finish()
+            } catch (e: Exception) {
+                android.widget.Toast.makeText(
+                    this,
+                    "Could not reset layout",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+
         // About section links
         setupLink(R.id.link_github, "https://github.com/crawler05")
         setupLink(R.id.link_telegram, "https://t.me/addex_05")

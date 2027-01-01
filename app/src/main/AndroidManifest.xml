@@ -22,6 +22,12 @@
         <intent>
             <action android:name="com.teslacoilsw.launcher.THEME" />
         </intent>
+        <intent>
+            <action android:name="com.novalauncher.THEME" />
+        </intent>
+        <intent>
+            <action android:name="com.fede.launcher.THEME_ICONPACK" />
+        </intent>
         <!-- Apex launcher icon pack -->
         <intent>
             <action android:name="com.anddoes.launcher THEME" />
@@ -29,6 +35,9 @@
         <!-- Apex launcher icon pack (alternate) -->
         <intent>
             <action android:name="com.gau.go.launcher.theme" />
+        </intent>
+        <intent>
+            <action android:name="com.gau.go.launcherex.theme" />
         </intent>
         <!-- Lawnchair icon pack -->
         <intent>
@@ -41,7 +50,7 @@
     </queries>
 
     <application
-        android:name=".DdexLauncherApp"
+        android:name=".DdexApp"
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -67,6 +76,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.HOME" />
                 <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.LAUNCHER" />
                 <category android:name="android.intent.category.MONKEY" />
             </intent-filter>
         </activity>
@@ -75,6 +85,11 @@
             android:name=".ui.SettingsActivity"
             android:exported="false"
             android:label="@string/settings_title"
+            android:theme="@style/Theme.DdexLauncher.Settings" />
+
+        <activity
+            android:name=".ui.CrashFallbackActivity"
+            android:exported="false"
             android:theme="@style/Theme.DdexLauncher.Settings" />
 
         <!-- Widget host receiver for widget callbacks -->

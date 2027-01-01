@@ -17,24 +17,24 @@ class LauncherSettings(context: Context) {
 
     // Grid settings
     var gridColumns: Int
-        get() = prefs.getInt("grid_columns", 4)
-        set(value) = prefs.edit().putInt("grid_columns", value).apply()
+        get() = prefs.getInt("grid_columns", 4).coerceAtLeast(1)
+        set(value) = prefs.edit().putInt("grid_columns", value.coerceAtLeast(1)).apply()
 
     var gridRows: Int
-        get() = prefs.getInt("grid_rows", 5)
-        set(value) = prefs.edit().putInt("grid_rows", value).apply()
+        get() = prefs.getInt("grid_rows", 5).coerceAtLeast(1)
+        set(value) = prefs.edit().putInt("grid_rows", value.coerceAtLeast(1)).apply()
 
     var drawerColumns: Int
-        get() = prefs.getInt("drawer_columns", 4)
-        set(value) = prefs.edit().putInt("drawer_columns", value).apply()
+        get() = prefs.getInt("drawer_columns", 4).coerceAtLeast(1)
+        set(value) = prefs.edit().putInt("drawer_columns", value.coerceAtLeast(1)).apply()
 
     var iconSizeDp: Int
-        get() = prefs.getInt("icon_size_dp", 48)
-        set(value) = prefs.edit().putInt("icon_size_dp", value).apply()
+        get() = prefs.getInt("icon_size_dp", 48).coerceAtLeast(1)
+        set(value) = prefs.edit().putInt("icon_size_dp", value.coerceAtLeast(1)).apply()
 
     var labelSizeSp: Int
-        get() = prefs.getInt("label_size_sp", 12)
-        set(value) = prefs.edit().putInt("label_size_sp", value).apply()
+        get() = prefs.getInt("label_size_sp", 12).coerceAtLeast(1)
+        set(value) = prefs.edit().putInt("label_size_sp", value.coerceAtLeast(1)).apply()
 
     // Visual toggles
     var showLabels: Boolean
@@ -140,8 +140,19 @@ class LauncherSettings(context: Context) {
             val type = object : TypeToken<List<ItemInfo>>() {}.type
             gson.fromJson(json, type) ?: emptyList()
         } catch (e: Exception) {
+            runCatching { layoutFile.delete() }
+            emptyList()
+        } catch (e: OutOfMemoryError) {
+            runCatching { layoutFile.delete() }
             emptyList()
         }
+    }
+
+    fun resetLayoutToDefault() {
+        if (layoutFile.exists() && !layoutFile.delete()) {
+            throw java.io.IOException("Could not delete saved layout")
+        }
+        defaultPage = 0
     }
 
     // Backup & restore
