@@ -1,12 +1,11 @@
 package com.ddex.launcher.drawer
 
-import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
-import android.app.LauncherApps
-import android.content.pm.ResolveInfo
+import android.content.pm.LauncherActivityInfo
+import android.content.pm.LauncherApps
 import android.os.Process
 import android.os.UserHandle
+import android.os.UserManager
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.ddex.launcher.data.AppInfo
@@ -15,10 +14,10 @@ import kotlinx.coroutines.withContext
 
 class ProfileAppLoader(private val context: Context) {
     private val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
-    private val packageManager = context.packageManager
+    private val userManager = context.getSystemService(Context.USER_SERVICE) as? UserManager
 
     fun hasWorkProfile(): Boolean = try {
-        launcherApps?.userProfiles?.any { it != Process.myUserHandle() } == true
+        accessibleProfiles().any { it != Process.myUserHandle() }
     } catch (e: Exception) {
         Log.w(TAG, "Unable to read user profiles", e)
         false
@@ -30,7 +29,7 @@ class ProfileAppLoader(private val context: Context) {
     suspend fun loadWorkApps(): List<AppInfo> = withContext(Dispatchers.IO) {
         val result = mutableListOf<AppInfo>()
         val profiles = try {
-            launcherApps?.userProfiles.orEmpty().filter { it != Process.myUserHandle() }
+            accessibleProfiles().filter { it != Process.myUserHandle() }
         } catch (e: Exception) {
             Log.w(TAG, "Unable to read work profiles", e)
             emptyList()
@@ -38,10 +37,9 @@ class ProfileAppLoader(private val context: Context) {
             Log.w(TAG, "Unable to read work profiles", t)
             emptyList()
         }
-        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         profiles.forEach { user ->
-            val resolveInfos = try {
-                launcherApps?.getActivities(intent, user).orEmpty()
+            val activities = try {
+                launcherApps?.getActivityList(null, user).orEmpty()
             } catch (e: Exception) {
                 Log.w(TAG, "Unable to query work profile apps", e)
                 emptyList()
@@ -49,23 +47,24 @@ class ProfileAppLoader(private val context: Context) {
                 Log.w(TAG, "Unable to query work profile apps", t)
                 emptyList()
             }
-            resolveInfos.mapNotNullTo(result) { resolveInfo ->
-                appFromResolveInfo(resolveInfo, user)
-            }
+            activities.mapNotNullTo(result) { info -> appFromActivity(info, user) }
         }
         result.distinctBy { it.componentName to it.profileKey }
             .sortedBy { it.label.lowercase() }
     }
 
-    private fun appFromResolveInfo(resolveInfo: ResolveInfo, user: UserHandle): AppInfo? {
+    private fun accessibleProfiles(): List<UserHandle> =
+        userManager?.userProfiles.orEmpty()
+
+    private fun appFromActivity(info: LauncherActivityInfo, user: UserHandle): AppInfo? {
         return try {
-            val activityInfo = resolveInfo.activityInfo ?: return null
-            val component = ComponentName(activityInfo.packageName, activityInfo.name)
+            val component = info.componentName
+            if (component.packageName == context.packageName) return null
+            val activityInfo = info.activityInfo
             AppInfo(
                 componentName = component,
-                label = runCatching { resolveInfo.loadLabel(packageManager).toString() }
-                    .getOrDefault(activityInfo.packageName),
-                icon = loadIcon(resolveInfo),
+                label = info.label?.toString() ?: component.packageName,
+                icon = loadIcon(info),
                 isSystemApp = (activityInfo.applicationInfo.flags and
                         android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0,
                 profileKey = user.toString()
@@ -79,11 +78,9 @@ class ProfileAppLoader(private val context: Context) {
         }
     }
 
-    private fun loadIcon(resolveInfo: ResolveInfo) =
-        runCatching { resolveInfo.loadIcon(packageManager) }.getOrNull()
-            ?: runCatching {
-                resolveInfo.activityInfo.applicationInfo.loadIcon(packageManager)
-            }.getOrNull()
+    private fun loadIcon(info: LauncherActivityInfo) =
+        runCatching { info.getBadgedIcon(0) }.getOrNull()
+            ?: runCatching { info.getIcon(0) }.getOrNull()
             ?: ContextCompat.getDrawable(context, android.R.drawable.sym_def_app_icon)
 
     companion object {
