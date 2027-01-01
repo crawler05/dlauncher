@@ -63,7 +63,7 @@
         android:fullBackupContent="@xml/backup_rules">
 
         <activity
-            android:name=".LauncherActivity"
+            android:name=".ui.LauncherActivity"
             android:launchMode="singleTask"
             android:clearTaskOnLaunch="true"
             android:stateNotNeeded="true"
