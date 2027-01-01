@@ -47,7 +47,7 @@ class AppDrawerAdapter(
             )
             labelView.text = settings.resolveAppLabel(appInfo)
             labelView.visibility = if (settings.showLabels) View.VISIBLE else View.GONE
-            labelView.maxLines = 1
+            labelView.maxLines = 2
             labelView.ellipsize = android.text.TextUtils.TruncateAt.END
 
             val iconSize = (settings.iconSizeDp * context.resources.displayMetrics.density).toInt()
@@ -74,7 +74,8 @@ class AppDrawerAdapter(
 
     class AppDiffCallback : DiffUtil.ItemCallback<AppInfo>() {
         override fun areItemsTheSame(oldItem: AppInfo, newItem: AppInfo): Boolean {
-            return oldItem.componentName == newItem.componentName
+            return oldItem.componentName == newItem.componentName &&
+                    oldItem.profileKey == newItem.profileKey
         }
 
         override fun areContentsTheSame(oldItem: AppInfo, newItem: AppInfo): Boolean {

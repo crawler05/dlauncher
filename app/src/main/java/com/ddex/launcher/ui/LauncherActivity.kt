@@ -23,6 +23,7 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -46,7 +47,9 @@ import com.ddex.launcher.data.AppInfo
 import com.ddex.launcher.data.CrashReporter
 import com.ddex.launcher.data.ItemInfo
 import com.ddex.launcher.data.LauncherSettings
+import com.ddex.launcher.drawer.AlphabetScrubberView
 import com.ddex.launcher.drawer.AppDrawerAdapter
+import com.ddex.launcher.drawer.ProfileAppLoader
 import com.ddex.launcher.gestures.AppDragController
 import com.ddex.launcher.gestures.HomeGestureListener
 import com.ddex.launcher.grid.GridPlacement
@@ -64,6 +67,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
     private lateinit var widgetHost: WidgetHost
     private lateinit var iconPackManager: IconPackManager
     private lateinit var iconPackLoader: IconPackLoader
+    private lateinit var profileAppLoader: ProfileAppLoader
     private lateinit var launcherRoot: FrameLayout
     private lateinit var homeContent: LinearLayout
     private lateinit var homeContainer: FrameLayout
@@ -76,12 +80,24 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
     private lateinit var drawerRecycler: RecyclerView
     private lateinit var drawerSearch: EditText
     private lateinit var drawerAdapter: AppDrawerAdapter
+    private lateinit var drawerTopBar: LinearLayout
+    private lateinit var drawerBottomSearch: FrameLayout
+    private lateinit var personalTab: TextView
+    private lateinit var workTab: TextView
+    private lateinit var drawerSettings: ImageButton
+    private lateinit var drawerEmptyState: TextView
+    private lateinit var alphabetScrubber: AlphabetScrubberView
     private lateinit var appStatus: TextView
     private lateinit var reloadApps: Button
     private lateinit var homeEmptyState: LinearLayout
     private lateinit var homeEmptyText: TextView
     private lateinit var homeReloadApps: Button
     private var allApps: List<AppInfo> = emptyList()
+    private var workApps: List<AppInfo> = emptyList()
+    private var showingWorkProfile = false
+    private var workProfileAvailable = false
+    private var workAppsLoaded = false
+    private var workAppsLoading = false
     private var currentPage = 0
     private var totalPages = 1
     private var drawerVisible = false
@@ -127,6 +143,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         if (uri != null) {
             lifecycleScope.launch {
                 val applied = WallpaperHelper.setWallpaperFromUri(this@LauncherActivity, uri)
+                if (applied && ::launcherRoot.isInitialized) launcherRoot.postInvalidate()
                 Toast.makeText(
                     this@LauncherActivity,
                     if (applied) "Wallpaper applied" else "Could not apply wallpaper",
@@ -148,6 +165,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         widgetHost = WidgetHost(this)
         iconPackManager = IconPackManager(this)
         iconPackLoader = IconPackLoader(this)
+        profileAppLoader = ProfileAppLoader(this)
         currentPage = settings.activePage
         setContentView(R.layout.activity_launcher)
         try {
@@ -198,6 +216,13 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         }
         drawerRecycler = findViewById(R.id.drawer_recycler)
         drawerSearch = findViewById(R.id.drawer_search)
+        drawerTopBar = findViewById(R.id.drawer_top_bar)
+        drawerBottomSearch = findViewById(R.id.drawer_bottom_search)
+        personalTab = findViewById(R.id.tab_personal)
+        workTab = findViewById(R.id.tab_work)
+        drawerSettings = findViewById(R.id.drawer_settings)
+        drawerEmptyState = findViewById(R.id.drawer_empty_state)
+        alphabetScrubber = findViewById(R.id.alphabet_scrubber)
         appStatus = findViewById(R.id.app_status)
         reloadApps = findViewById(R.id.reload_apps)
         homeEmptyState = findViewById(R.id.home_empty_state)
@@ -205,7 +230,10 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         homeReloadApps = findViewById(R.id.home_reload_apps)
         homeSearch.inputType = InputType.TYPE_CLASS_TEXT
         drawerSearch.inputType = InputType.TYPE_CLASS_TEXT
-        drawerRecycler.layoutManager = GridLayoutManager(this, settings.drawerColumns)
+        drawerRecycler.layoutManager = GridLayoutManager(
+            this,
+            settings.drawerColumns.coerceIn(3, 6)
+        )
         drawerAdapter = AppDrawerAdapter(
             context = this,
             settings = settings,
@@ -216,6 +244,16 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
             }
         )
         drawerRecycler.adapter = drawerAdapter
+        personalTab.setOnClickListener { selectDrawerProfile(false) }
+        workTab.setOnClickListener { selectDrawerProfile(true) }
+        drawerSettings.setOnClickListener {
+            try {
+                startActivity(Intent(this, SettingsActivity::class.java))
+            } catch (t: Throwable) {
+                Toast.makeText(this, "Settings are unavailable", Toast.LENGTH_SHORT).show()
+            }
+        }
+        alphabetScrubber.onLetterSelected = { letter -> scrollToLetter(letter) }
         homeContainer.setOnLongClickListener {
             showHomeOptionsMenu(homeContainer)
             true
@@ -231,11 +269,12 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         }
         homeSearch.doOnTextChanged { text, _, _, _ -> filterApps(text?.toString().orEmpty()) }
         drawerSearch.doOnTextChanged { text, _, _, _ -> filterApps(text?.toString().orEmpty()) }
-        reloadApps.setOnClickListener { loadDock() }
+        reloadApps.setOnClickListener { reloadDrawerApps() }
         homeReloadApps.setOnClickListener { loadDock() }
         searchBar.visibility = if (settings.showSearchBar) View.VISIBLE else View.GONE
         dockContainer.visibility = if (settings.showDock) View.VISIBLE else View.GONE
         drawerRecycler.visibility = View.VISIBLE
+        selectDrawerProfile(false)
         updateSetupBanner()
         renderDock()
     }
@@ -370,7 +409,13 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
 
     private fun shouldTrackGesture(event: MotionEvent): Boolean {
         if (dragSource != null) return false
-        if (drawerVisible) return !isInside(drawerSearch, event) && !isInside(reloadApps, event)
+        if (drawerVisible) {
+            return !isInside(drawerSearch, event) &&
+                    !isInside(reloadApps, event) &&
+                    !isInside(drawerTopBar, event) &&
+                    !isInside(drawerBottomSearch, event) &&
+                    !isInside(alphabetScrubber, event)
+        }
         return isInside(homeContainer, event) && !isInside(homeEmptyState, event)
     }
 
@@ -1233,8 +1278,10 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
                 }
             }
             allApps = resolvedApps.filterNot { it.isHidden }
+            workProfileAvailable = profileAppLoader.hasWorkProfile()
             Log.d("DdexLauncher", "Loaded ${allApps.size} launcher apps")
             renderDock()
+            if (showingWorkProfile && !workAppsLoaded) loadWorkApps()
             filterApps(drawerSearch.text?.toString().orEmpty())
             if (dragSource?.kind != AppDragController.Kind.HOME) {
                 renderHomeItems(settings.loadLayout())
@@ -1473,23 +1520,131 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         renderHomeItems(items)
     }
 
+    private fun selectDrawerProfile(work: Boolean) {
+        showingWorkProfile = work
+        updateProfileTabs()
+        if (!work) {
+            filterApps(drawerSearch.text?.toString().orEmpty())
+            return
+        }
+        workProfileAvailable = profileAppLoader.hasWorkProfile()
+        if (!workProfileAvailable) {
+            workApps = emptyList()
+            filterApps(drawerSearch.text?.toString().orEmpty())
+        } else if (!workAppsLoaded) {
+            loadWorkApps()
+        } else {
+            filterApps(drawerSearch.text?.toString().orEmpty())
+        }
+    }
+
+    private fun updateProfileTabs() {
+        personalTab.setBackgroundResource(
+            if (showingWorkProfile) R.drawable.pill_inactive else R.drawable.pill_active
+        )
+        workTab.setBackgroundResource(
+            if (showingWorkProfile) R.drawable.pill_active else R.drawable.pill_inactive
+        )
+        personalTab.setTextColor(
+            ContextCompat.getColor(
+                this,
+                if (showingWorkProfile) R.color.text_secondary else R.color.text_primary
+            )
+        )
+        workTab.setTextColor(
+            ContextCompat.getColor(
+                this,
+                if (showingWorkProfile) R.color.text_primary else R.color.text_secondary
+            )
+        )
+    }
+
+    private fun loadWorkApps() {
+        if (workAppsLoading) return
+        workAppsLoading = true
+        if (showingWorkProfile) {
+            appStatus.text = "Loading work apps…"
+            drawerEmptyState.text = "Loading work apps…"
+            drawerEmptyState.visibility = View.VISIBLE
+            drawerRecycler.visibility = View.GONE
+            alphabetScrubber.visibility = View.GONE
+        }
+        lifecycleScope.launch {
+            val apps = try {
+                profileAppLoader.loadWorkApps()
+            } catch (e: Exception) {
+                logModuleFailure("work apps", e)
+                emptyList()
+            }
+            workApps = apps
+            workAppsLoaded = true
+            workAppsLoading = false
+            workProfileAvailable = profileAppLoader.hasWorkProfile()
+            if (showingWorkProfile) {
+                filterApps(drawerSearch.text?.toString().orEmpty())
+            }
+        }
+    }
+
+    private fun reloadDrawerApps() {
+        if (showingWorkProfile) {
+            workAppsLoaded = false
+            loadWorkApps()
+        } else {
+            loadDock()
+        }
+    }
+
+    private fun scrollToLetter(letter: String) {
+        val apps = drawerAdapter.currentList
+        if (apps.isEmpty()) return
+        val position = apps.indexOfFirst { app ->
+            val first = settings.resolveAppLabel(app).trim().firstOrNull()?.uppercaseChar() ?: '#'
+            if (letter == "#") first !in 'A'..'Z' else first == letter[0]
+        }
+        if (position >= 0) drawerRecycler.smoothScrollToPosition(position)
+    }
+
     private fun filterApps(query: String) {
-        if (!::drawerAdapter.isInitialized || !::appStatus.isInitialized) return
+        if (!::drawerAdapter.isInitialized || !::appStatus.isInitialized ||
+            !::drawerEmptyState.isInitialized
+        ) return
         val normalized = query.trim()
-        val visibleApps = allApps.filterNot { it.isHidden }
+        val sourceApps = if (showingWorkProfile) workApps else allApps
+        val visibleApps = sourceApps.filterNot { it.isHidden }
         val filtered = if (normalized.isEmpty()) visibleApps else visibleApps.filter { app ->
             settings.resolveAppLabel(app).contains(normalized, ignoreCase = true) ||
                     app.packageName.contains(normalized, ignoreCase = true)
         }
         drawerAdapter.submitList(filtered)
-        appStatus.text = if (normalized.isEmpty()) {
-            "${visibleApps.size} apps loaded"
-        } else {
-            "${filtered.size} of ${visibleApps.size} apps match"
+        val profileMissing = showingWorkProfile && !workProfileAvailable
+        val profileLoading = showingWorkProfile && !workAppsLoaded
+        appStatus.text = when {
+            profileMissing -> "Work profile unavailable"
+            profileLoading -> "Loading work apps…"
+            normalized.isEmpty() -> "${visibleApps.size} apps loaded"
+            else -> "${filtered.size} of ${visibleApps.size} apps match"
         }
-        reloadApps.visibility = if (visibleApps.isEmpty()) View.VISIBLE else View.GONE
+        val emptyMessage = when {
+            profileMissing -> "No work profile found"
+            profileLoading -> "Loading work apps…"
+            filtered.isEmpty() && normalized.isNotEmpty() -> "No matching apps"
+            filtered.isEmpty() && showingWorkProfile -> "No work apps found"
+            filtered.isEmpty() -> "No apps found"
+            else -> null
+        }
+        drawerEmptyState.text = emptyMessage.orEmpty()
+        drawerEmptyState.visibility = if (emptyMessage == null) View.GONE else View.VISIBLE
+        drawerRecycler.visibility = if (emptyMessage == null) View.VISIBLE else View.GONE
+        alphabetScrubber.visibility = if (filtered.isEmpty()) View.GONE else View.VISIBLE
+        reloadApps.visibility = if (filtered.isEmpty() && !profileLoading) {
+            View.VISIBLE
+        } else {
+            View.GONE
+        }
         if (::homeEmptyState.isInitialized) {
-            val empty = visibleApps.isEmpty()
+            val personalApps = allApps.filterNot { it.isHidden }
+            val empty = personalApps.isEmpty()
             homeEmptyState.visibility = if (empty) View.VISIBLE else View.GONE
             homeEmptyText.text = if (empty) "0 apps loaded" else ""
             homeReloadApps.visibility = if (empty) View.VISIBLE else View.GONE
@@ -1653,7 +1808,13 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         showLaunchOverlay(sourceView, resolvedApp)
         val options = createLaunchOptions(sourceView)
         try {
-            if (options != null) startActivity(intent, options.toBundle()) else startActivity(intent)
+            if (resolvedApp.profileKey != null) {
+                launchProfileApp(resolvedApp, sourceView, options)
+            } else if (options != null) {
+                startActivity(intent, options.toBundle())
+            } else {
+                startActivity(intent)
+            }
         } catch (t: Throwable) {
             returnAnimationPending = false
             returnSourceView = null
@@ -1662,6 +1823,23 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
             Log.w("DdexLauncher", "Unable to launch app", t)
             Toast.makeText(this, "Could not open app", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    private fun launchProfileApp(
+        app: AppInfo,
+        sourceView: View?,
+        options: ActivityOptions?
+    ) {
+        val manager = getSystemService(Context.LAUNCHER_APPS_SERVICE) as? android.content.LauncherApps
+            ?: throw IllegalStateException("Work profiles are unavailable")
+        val user = manager.userProfiles.firstOrNull { it.toString() == app.profileKey }
+            ?: throw IllegalStateException("Work profile is unavailable")
+        manager.startMainActivity(
+            app.componentName,
+            user,
+            captureGlobalRect(sourceView),
+            options?.toBundle()
+        )
     }
 
     private fun canAnimateView(view: View): Boolean =

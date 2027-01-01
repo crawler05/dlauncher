@@ -3,7 +3,7 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:gravity="center"
-    android:minHeight="72dp"
+    android:minHeight="88dp"
     android:orientation="vertical"
     android:padding="4dp">
 
@@ -11,15 +11,20 @@
         android:id="@+id/app_icon"
         android:layout_width="48dp"
         android:layout_height="48dp"
+        android:background="@drawable/app_icon_bg"
+        android:clipToOutline="true"
+        android:padding="6dp"
         android:scaleType="fitCenter" />
 
     <TextView
         android:id="@+id/app_label"
-        android:layout_width="wrap_content"
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="2dp"
+        android:layout_marginTop="4dp"
         android:ellipsize="end"
-        android:maxLines="1"
+        android:gravity="center"
+        android:maxLines="2"
+        android:textAlignment="center"
         android:textColor="@color/text_primary"
         android:textSize="12sp" />
 </LinearLayout>
