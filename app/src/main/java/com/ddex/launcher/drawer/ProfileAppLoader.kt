@@ -3,7 +3,7 @@ package com.ddex.launcher.drawer
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.LauncherApps
+import android.app.LauncherApps
 import android.content.pm.ResolveInfo
 import android.os.Process
 import android.os.UserHandle

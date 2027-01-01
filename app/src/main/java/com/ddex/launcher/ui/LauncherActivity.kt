@@ -1830,7 +1830,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         sourceView: View?,
         options: ActivityOptions?
     ) {
-        val manager = getSystemService(Context.LAUNCHER_APPS_SERVICE) as? android.content.LauncherApps
+        val manager = getSystemService(Context.LAUNCHER_APPS_SERVICE) as? android.app.LauncherApps
             ?: throw IllegalStateException("Work profiles are unavailable")
         val user = manager.userProfiles.firstOrNull { it.toString() == app.profileKey }
             ?: throw IllegalStateException("Work profile is unavailable")
