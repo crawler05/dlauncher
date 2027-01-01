@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "ddex-launcher"
-include ":app"
+include(":app")
