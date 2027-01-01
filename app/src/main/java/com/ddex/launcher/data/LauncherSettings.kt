@@ -85,6 +85,14 @@ class LauncherSettings(context: Context) {
         get() = prefs.getInt("default_page", 0)
         set(value) = prefs.edit().putInt("default_page", value).apply()
 
+    var hasInitializedDefaultLayout: Boolean
+        get() = prefs.getBoolean("has_initialized_default_layout", false)
+        set(value) = prefs.edit().putBoolean("has_initialized_default_layout", value).apply()
+
+    var isLayoutUserModified: Boolean
+        get() = prefs.getBoolean("layout_user_modified", false)
+        set(value) = prefs.edit().putBoolean("layout_user_modified", value).apply()
+
     // Dock apps (component names as JSON)
     var dockApps: List<String>
         get() {
@@ -130,15 +138,24 @@ class LauncherSettings(context: Context) {
     private val layoutFile = java.io.File(filesDir, "layout.json")
 
     fun saveLayout(items: List<ItemInfo>) {
-        layoutFile.writeText(gson.toJson(items))
+        layoutFile.writeText(ItemInfoJson.toJson(items))
+    }
+
+    fun saveUserLayout(items: List<ItemInfo>) {
+        isLayoutUserModified = true
+        hasInitializedDefaultLayout = true
+        saveLayout(items)
+    }
+
+    fun markLayoutUserModified() {
+        isLayoutUserModified = true
+        hasInitializedDefaultLayout = true
     }
 
     fun loadLayout(): List<ItemInfo> {
         if (!layoutFile.exists()) return emptyList()
         return try {
-            val json = layoutFile.readText()
-            val type = object : TypeToken<List<ItemInfo>>() {}.type
-            gson.fromJson(json, type) ?: emptyList()
+            ItemInfoJson.fromJson(layoutFile.readText())
         } catch (e: Exception) {
             runCatching { layoutFile.delete() }
             emptyList()
@@ -153,6 +170,9 @@ class LauncherSettings(context: Context) {
             throw java.io.IOException("Could not delete saved layout")
         }
         defaultPage = 0
+        dockApps = emptyList()
+        hasInitializedDefaultLayout = false
+        isLayoutUserModified = false
     }
 
     // Backup & restore

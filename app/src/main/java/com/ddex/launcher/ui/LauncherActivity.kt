@@ -22,6 +22,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.updatePadding
 import androidx.core.widget.doOnTextChanged
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -32,6 +33,7 @@ import com.ddex.launcher.data.ItemInfo
 import com.ddex.launcher.data.LauncherSettings
 import com.ddex.launcher.drawer.AppDrawerAdapter
 import com.ddex.launcher.gestures.HomeGestureListener
+import com.ddex.launcher.grid.GridPlacement
 import com.ddex.launcher.icons.IconPackLoader
 import com.ddex.launcher.icons.IconPackManager
 import com.ddex.launcher.widgets.WidgetHost
@@ -71,6 +73,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
     private var drawerProgress = 0f
     private var safeMode = false
     private var crashDialogShowing = false
+    private var defaultLayoutInProgress = false
 
     private val homeGestureListener by lazy {
         HomeGestureListener(this, this)
@@ -102,6 +105,12 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
             Log.w("DdexLauncher", "Window insets unavailable", e)
         }
         try {
+            widgetHost.startListening()
+        } catch (e: Exception) {
+            handleInitializationFailure("widgets", e)
+            return
+        }
+        try {
             loadHomeScreen()
         } catch (e: Exception) {
             handleInitializationFailure("layout", e)
@@ -110,11 +119,6 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
             loadDock()
         } catch (e: Exception) {
             handleInitializationFailure("apps", e)
-        }
-        try {
-            widgetHost.startListening()
-        } catch (e: Exception) {
-            handleInitializationFailure("widgets", e)
         }
         observeDrawerDrag()
     }
@@ -146,7 +150,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         )
         drawerRecycler.adapter = drawerAdapter
 
-        dockRecycler.layoutManager = GridLayoutManager(this, 4, GridLayoutManager.HORIZONTAL, false)
+        dockRecycler.layoutManager = GridLayoutManager(this, 4)
         dockAdapter = AppDrawerAdapter(
             context = this,
             settings = settings,
@@ -198,10 +202,15 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         lifecycleScope.launch {
             try {
                 val items = settings.loadLayout()
-                if (items.isEmpty()) {
-                    createDefaultLayout()
-                } else {
-                    renderHomeItems(items)
+                when {
+                    items.isNotEmpty() -> {
+                        if (!settings.hasInitializedDefaultLayout) {
+                            settings.hasInitializedDefaultLayout = true
+                        }
+                        renderHomeItems(items)
+                    }
+                    !settings.hasInitializedDefaultLayout && !settings.isLayoutUserModified -> createDefaultLayout()
+                    else -> renderHomeItems(emptyList())
                 }
             } catch (e: Exception) {
                 logModuleFailure("layout", e)
@@ -212,37 +221,117 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
     }
 
     private suspend fun createDefaultLayout() {
-        val apps = if (allApps.isNotEmpty()) {
-            allApps
-        } else {
-            try {
-                iconPackLoader.loadInstalledApps()
-            } catch (e: Exception) {
-                logModuleFailure("apps", e)
-                return
-            } catch (e: OutOfMemoryError) {
-                logModuleFailure("apps", e)
-                return
-            }
-        }
-        val dockApps = apps.take(4)
-        val items = dockApps.mapIndexed { index, app ->
-            ItemInfo.Shortcut(
-                id = index.toLong() + 1000,
-                cellX = index,
-                cellY = settings.gridRows - 1,
-                page = 0,
-                intentComponent = app.componentName,
-                appInfo = app
-            )
-        }
+        if (settings.hasInitializedDefaultLayout || settings.isLayoutUserModified || defaultLayoutInProgress) return
+        defaultLayoutInProgress = true
         try {
-            settings.saveLayout(items)
-            renderHomeItems(items)
+            val apps = if (allApps.isNotEmpty()) {
+                allApps
+            } else {
+                try {
+                    iconPackLoader.loadInstalledApps()
+                } catch (e: Exception) {
+                    logModuleFailure("apps", e)
+                    return
+                } catch (e: OutOfMemoryError) {
+                    logModuleFailure("apps", e)
+                    return
+                }
+            }
+            val columns = settings.gridColumns.coerceAtLeast(1)
+            val rows = settings.gridRows.coerceAtLeast(1)
+            val baseId = System.currentTimeMillis()
+            val items = mutableListOf<ItemInfo>()
+            val googleProvider = widgetHost.findGoogleWidgetProvider()
+            val googleWidgetId = googleProvider?.let { widgetHost.bindAppWidget(it) }
+            if (googleProvider != null && googleWidgetId != null) {
+                items += ItemInfo.Widget(
+                    id = baseId,
+                    cellX = 0,
+                    cellY = 0,
+                    spanX = columns.coerceAtMost(4),
+                    spanY = rows.coerceAtMost(2),
+                    page = 0,
+                    appWidgetId = googleWidgetId,
+                    providerName = googleProvider
+                )
+            } else {
+                val googleApp = findAppByPackage("com.google.android.googlequicksearchbox", apps)
+                    ?: apps.firstOrNull { app ->
+                        app.componentName.packageName.contains("google") &&
+                                app.label.contains("google", ignoreCase = true)
+                    }
+                if (googleApp != null) {
+                    items += ItemInfo.Shortcut(
+                        id = baseId,
+                        cellX = 0,
+                        cellY = 0,
+                        page = 0,
+                        intentComponent = googleApp.componentName,
+                        appInfo = googleApp
+                    )
+                } else {
+                    Log.d("DdexLauncher", "Google widget unavailable; using home search slot")
+                }
+            }
+
+            val settingsApp = findAppByPackage("com.android.settings", apps)
+            if (settingsApp != null) {
+                items += ItemInfo.Shortcut(
+                    id = baseId + 1,
+                    cellX = 0,
+                    cellY = rows - 1,
+                    page = 0,
+                    intentComponent = settingsApp.componentName,
+                    appInfo = settingsApp
+                )
+            }
+
+            val normalized = GridPlacement.normalize(items, columns, rows)
+            settings.saveLayout(normalized)
+            settings.hasInitializedDefaultLayout = true
+            settings.isLayoutUserModified = false
+            settings.defaultPage = 0
+
+            val dockComponents = mutableListOf<String>()
+            settingsApp?.let { dockComponents += it.componentName.flattenToString() }
+            val remainingDockSlots = (4 - dockComponents.size).coerceAtLeast(0)
+            apps.filter { settingsApp == null || it.componentName != settingsApp.componentName }
+                .take(remainingDockSlots)
+                .forEach { dockComponents += it.componentName.flattenToString() }
+            settings.dockApps = dockComponents.take(4)
+            renderHomeItems(normalized)
+            loadDock()
         } catch (e: Exception) {
             logModuleFailure("layout", e)
         } catch (e: OutOfMemoryError) {
             logModuleFailure("layout", e)
+        } finally {
+            defaultLayoutInProgress = false
+        }
+    }
+
+    private fun findAppByPackage(packageName: String, apps: List<AppInfo>): AppInfo? {
+        apps.firstOrNull { it.componentName.packageName == packageName }?.let { return it }
+        val component = try {
+            packageManager.getLaunchIntentForPackage(packageName)?.component
+        } catch (e: Exception) {
+            null
+        } ?: return null
+        return try {
+            val info = packageManager.getActivityInfo(component, 0)
+            AppInfo(
+                componentName = component,
+                label = info.loadLabel(packageManager).toString(),
+                icon = runCatching { info.loadIcon(packageManager) }.getOrNull(),
+                isSystemApp = true
+            )
+        } catch (e: Exception) {
+            AppInfo(
+                componentName = component,
+                label = packageName,
+                icon = null,
+                isSystemApp = true
+            )
         }
     }
 
@@ -258,7 +347,8 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
             }
             return
         }
-        val validItems = items.filter { item ->
+        val normalizedItems = GridPlacement.normalize(items, columns, rows)
+        val validItems = normalizedItems.filter { item ->
             if (item is ItemInfo.Widget && !widgetHost.isWidgetValid(item.appWidgetId)) {
                 widgetHost.deleteAppWidgetId(item.appWidgetId)
                 false
@@ -266,7 +356,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
                 true
             }
         }
-        if (validItems.size != items.size) {
+        if (validItems != items) {
             try {
                 settings.saveLayout(validItems)
             } catch (e: Exception) {
@@ -281,7 +371,9 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         validItems.filter { it.page == currentPage }.forEach { item ->
             when (item) {
                 is ItemInfo.Shortcut -> {
-                    val iconView = createAppIconView(item.appInfo, item.intentComponent)
+                    val appInfo = item.appInfo
+                        ?: allApps.firstOrNull { it.componentName == item.intentComponent }
+                    val iconView = createAppIconView(appInfo, item.intentComponent)
                     iconView.layoutParams = FrameLayout.LayoutParams(cellWidth, cellHeight).apply {
                         leftMargin = item.cellX.coerceAtLeast(0) * cellWidth
                         topMargin = item.cellY.coerceAtLeast(0) * cellHeight
@@ -335,7 +427,9 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         }
 
         val iconView = android.widget.ImageView(this).apply {
-            appInfo?.icon?.let { setImageDrawable(it) }
+            setImageDrawable(
+                appInfo?.icon ?: ContextCompat.getDrawable(this, android.R.drawable.sym_def_app_icon)
+            )
             layoutParams = LinearLayout.LayoutParams(
                 dpToPx(settings.iconSizeDp),
                 dpToPx(settings.iconSizeDp)
@@ -378,6 +472,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         popup.menu.add("Rename")
         popup.menu.add("Change Icon")
         popup.menu.add("Hide App")
+        popup.menu.add("Remove from Home")
         popup.menu.add("App Info")
         popup.menu.add("Uninstall")
         popup.setOnMenuItemClickListener { item ->
@@ -385,6 +480,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
                 "Rename" -> renameApp(component)
                 "Change Icon" -> changeAppIcon(component)
                 "Hide App" -> hideApp(component)
+                "Remove from Home" -> removeFromHome(component)
                 "App Info" -> openAppInfo(component)
                 "Uninstall" -> uninstallApp(component)
             }
@@ -403,6 +499,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
                 val pkg = component.flattenToString()
                 val override = settings.getOverrideFor(pkg) ?: LauncherSettings.AppOverride()
                 settings.setOverrideFor(pkg, override.copy(customLabel = input.text.toString()))
+                settings.markLayoutUserModified()
                 loadHomeScreen()
             }
             .setNegativeButton("Cancel", null)
@@ -417,7 +514,16 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         val pkg = component.flattenToString()
         val override = settings.getOverrideFor(pkg) ?: LauncherSettings.AppOverride()
         settings.setOverrideFor(pkg, override.copy(hidden = true))
+        settings.markLayoutUserModified()
         loadHomeScreen()
+    }
+
+    private fun removeFromHome(component: android.content.ComponentName) {
+        val items = settings.loadLayout().filterNot { item ->
+            item is ItemInfo.Shortcut && item.intentComponent == component
+        }
+        settings.saveUserLayout(items)
+        renderHomeItems(items)
     }
 
     private fun openAppInfo(component: android.content.ComponentName) {
@@ -454,15 +560,12 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
                     apps.find { it.componentName.flattenToString() == flat }?.componentName
                 }
                 val dockItems = if (dockComponents.isNotEmpty()) {
-                    dockComponents.mapNotNull { comp -> apps.find { it.componentName == comp } }
+                    dockComponents.take(4).mapNotNull { comp -> apps.find { it.componentName == comp } }
                 } else {
                     apps.take(4)
                 }
                 dockAdapter.submitList(dockItems)
                 filterApps(drawerSearch.text?.toString().orEmpty())
-                if (settings.loadLayout().isEmpty()) {
-                    createDefaultLayout()
-                }
             } catch (e: Exception) {
                 logModuleFailure("dock", e)
             } catch (e: OutOfMemoryError) {
@@ -532,25 +635,18 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
 
     private fun toggleDrawer(show: Boolean) {
         drawerVisible = show
-        if (show && drawerContainer.visibility != View.VISIBLE) {
+        drawerContainer.animate().cancel()
+        if (show) {
             drawerContainer.visibility = View.VISIBLE
+            drawerContainer.alpha = 1f
+            drawerContainer.translationY = 0f
+            focusDrawerSearch()
+        } else {
+            drawerContainer.visibility = View.GONE
             drawerContainer.alpha = 0f
             drawerContainer.translationY = drawerContainer.height.toFloat()
+            drawerSearch.clearFocus()
         }
-        val targetAlpha = if (show) 1f else 0f
-        val targetTranslation = if (show) 0f else drawerContainer.height.toFloat()
-
-        drawerContainer.animate()
-            .alpha(targetAlpha)
-            .translationY(targetTranslation)
-            .setDuration(300)
-            .setInterpolator(DecelerateInterpolator())
-            .withEndAction {
-                drawerContainer.visibility = if (show) View.VISIBLE else View.GONE
-                if (show) focusDrawerSearch()
-            }
-            .start()
-        if (show) focusDrawerSearch()
     }
 
     private fun launchApp(appInfo: AppInfo) {
@@ -736,7 +832,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
             )
             val items = settings.loadLayout().toMutableList()
             items.add(widgetItem)
-            settings.saveLayout(items)
+            settings.saveUserLayout(items)
             renderHomeItems(items)
         } catch (e: Exception) {
             logModuleFailure("widgets", e)

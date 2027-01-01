@@ -160,6 +160,12 @@
             android:layout_height="wrap_content"
             android:text="Reset Layout to Default" />
 
+        <Button
+            android:id="@+id/btn_default_wallpaper"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Default Wallpaper" />
+
         <!-- About section -->
         <TextView
             android:layout_width="wrap_content"

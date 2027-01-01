@@ -2,7 +2,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.ddex.launcher">
 
+    <uses-permission android:name="android.permission.SET_WALLPAPER" />
+
     <queries>
+        <package android:name="com.android.settings" />
+        <package android:name="com.google.android.googlequicksearchbox" />
         <!-- Standard launcher apps -->
         <intent>
             <action android:name="android.intent.action.MAIN" />

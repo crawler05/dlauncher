@@ -80,6 +80,10 @@ class SettingsActivity : AppCompatActivity() {
             }
         }
 
+        findViewById<Button>(R.id.btn_default_wallpaper)?.setOnClickListener {
+            showDefaultWallpaperPreview()
+        }
+
         // About section links
         setupLink(R.id.link_github, "https://github.com/crawler05")
         setupLink(R.id.link_telegram, "https://t.me/addex_05")
@@ -102,6 +106,42 @@ class SettingsActivity : AppCompatActivity() {
             1L
         }
         findViewById<TextView>(R.id.text_version)?.text = "Version $versionName ($versionCode)"
+    }
+
+    private fun showDefaultWallpaperPreview() {
+        val imageView = android.widget.ImageView(this).apply {
+            setImageResource(R.drawable.default_wallpaper)
+            adjustViewBounds = true
+            scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+            layoutParams = android.widget.LinearLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                (320 * resources.displayMetrics.density).toInt()
+            )
+        }
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("Default wallpaper")
+            .setView(imageView)
+            .setPositiveButton("Apply") { _, _ -> applyDefaultWallpaper() }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun applyDefaultWallpaper() {
+        try {
+            android.appwallpaper.WallpaperManager.getInstance(this)
+                .setResource(R.drawable.default_wallpaper)
+            android.widget.Toast.makeText(
+                this,
+                "Default wallpaper applied",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
+        } catch (e: Exception) {
+            android.widget.Toast.makeText(
+                this,
+                "Could not apply wallpaper",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
+        }
     }
 
     private fun setupIntSetting(

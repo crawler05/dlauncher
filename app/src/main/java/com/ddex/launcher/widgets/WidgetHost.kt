@@ -143,6 +143,44 @@ class WidgetHost(
         }
     }
 
+    fun findGoogleWidgetProvider(): android.content.ComponentName? = try {
+        val providers = appWidgetManager.installedProviders
+        providers.firstOrNull { info ->
+            val packageName = info.provider.packageName.lowercase()
+            val className = info.provider.className.lowercase()
+            packageName.contains("google") &&
+                    (className.contains("search") || className.contains("widget"))
+        }?.provider
+            ?: providers.firstOrNull { info ->
+                info.provider.packageName.lowercase().contains("google")
+            }?.provider
+    } catch (e: Exception) {
+        Log.w(TAG, "Unable to find Google widget provider", e)
+        null
+    } catch (t: Throwable) {
+        Log.w(TAG, "Unable to find Google widget provider", t)
+        null
+    }
+
+    fun bindAppWidget(provider: android.content.ComponentName): Int? {
+        startListening()
+        val appWidgetId = allocateAppWidgetId() ?: return null
+        val bound = try {
+            appWidgetManager.bindAppWidgetIdIfAllowed(appWidgetId, provider)
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to bind widget", e)
+            false
+        } catch (t: Throwable) {
+            Log.w(TAG, "Unable to bind widget", t)
+            false
+        }
+        if (!bound || getAppWidgetInfo(appWidgetId) == null) {
+            deleteAppWidgetId(appWidgetId)
+            return null
+        }
+        return appWidgetId
+    }
+
     fun getWidgetInfo(appWidgetId: Int): android.appwidget.AppWidgetProviderInfo? = try {
         appWidgetManager.getAppWidgetInfo(appWidgetId)
     } catch (e: Exception) {
