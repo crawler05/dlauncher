@@ -115,6 +115,9 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
     private val returnSprings = mutableListOf<SpringAnimation>()
     private var launchSourceView: View? = null
     private var returnSourceView: View? = null
+    private var returnAppInfo: AppInfo? = null
+    private var returnBounds: Rect? = null
+    private var returnCornerRadius = 0f
     private var launchOverlay: FrameLayout? = null
     private var launchOverlayAnimator: ValueAnimator? = null
     private var trackHomeGestures = false
@@ -738,7 +741,6 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
             gravity = android.view.Gravity.CENTER
             isClickable = true
             isFocusable = true
-            setOnClickListener { launchApp(resolvedApp, this) }
         }
         if (source != null) {
             dragController.attach(container, source.copy(app = resolvedApp))
@@ -750,6 +752,8 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         }
         val iconView = ImageView(this).apply {
             setImageDrawable(resolvedApp.icon ?: ContextCompat.getDrawable(this@LauncherActivity, android.R.drawable.sym_def_app_icon))
+            background = ContextCompat.getDrawable(this@LauncherActivity, R.drawable.app_icon_bg)
+            clipToOutline = true
             val iconSize = minOf(
                 dpToPx(settings.iconSizeDp),
                 maxIconSizePx ?: Int.MAX_VALUE
@@ -757,6 +761,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
             layoutParams = LinearLayout.LayoutParams(iconSize, iconSize)
         }
         container.addView(iconView)
+        container.setOnClickListener { launchApp(resolvedApp, iconView) }
         if (settings.showLabels) {
             container.addView(TextView(this).apply {
                 text = settings.resolveAppLabel(resolvedApp)
@@ -879,15 +884,40 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
     private fun captureGlobalRect(view: View?): Rect? {
         if (view == null) return null
         val rect = Rect()
-        return if (view.getGlobalVisibleRect(rect) && rect.width() > 0 && rect.height() > 0) {
-            rect
-        } else {
-            null
+        if (view.getGlobalVisibleRect(rect) && rect.width() > 0 && rect.height() > 0) {
+            return rect
         }
+        if (view.width <= 0 || view.height <= 0) return null
+        val location = IntArray(2)
+        view.getLocationOnScreen(location)
+        return Rect(
+            location[0],
+            location[1],
+            location[0] + view.width,
+            location[1] + view.height
+        )
+    }
+
+    private fun captureCornerRadius(view: View?): Float =
+        findCornerRadius(view) ?: dpToPx(14).toFloat()
+
+    private fun findCornerRadius(view: View?): Float? {
+        if (view == null) return null
+        (view.background as? GradientDrawable)?.cornerRadius
+            ?.takeIf { it > 0f }?.let { return it }
+        if (view is ViewGroup) {
+            for (index in 0 until view.childCount) {
+                findCornerRadius(view.getChildAt(index))?.let { return it }
+            }
+        }
+        return null
     }
 
     private fun intLerp(start: Int, end: Int, fraction: Float): Int =
         (start + (end - start) * fraction).toInt()
+
+    private fun floatLerp(start: Float, end: Float, fraction: Float): Float =
+        start + (end - start) * fraction
 
     private fun showLaunchOverlay(sourceView: View?, appInfo: AppInfo) {
         cleanupLaunchOverlay()
@@ -905,14 +935,22 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
             0,
             (launcherRoot.height - startHeight).coerceAtLeast(0)
         )
+        val cornerRadius = captureCornerRadius(sourceView)
         val overlay = FrameLayout(this).apply {
-            setBackgroundColor(Color.argb(110, 0, 0, 0))
             isClickable = true
             isFocusable = true
         }
+        val scrim = View(this)
+        overlay.addView(
+            scrim,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
         val iconContainer = FrameLayout(this).apply {
             background = GradientDrawable().apply {
-                cornerRadius = dpToPx(14).toFloat()
+                this.cornerRadius = cornerRadius
                 setColor(Color.rgb(38, 38, 38))
             }
             isClickable = false
@@ -920,10 +958,12 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         }
         val icon = ImageView(this).apply {
             setImageDrawable(
-                appInfo.icon ?: ContextCompat.getDrawable(
-                    this@LauncherActivity,
-                    android.R.drawable.sym_def_app_icon
-                )
+                (sourceView as? ImageView)?.drawable
+                    ?: appInfo.icon
+                    ?: ContextCompat.getDrawable(
+                        this@LauncherActivity,
+                        android.R.drawable.sym_def_app_icon
+                    )
             )
             scaleType = ImageView.ScaleType.FIT_CENTER
             setPadding(dpToPx(4), dpToPx(4), dpToPx(4), dpToPx(4))
@@ -950,9 +990,8 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
             )
         )
         launchOverlay = overlay
-        overlay.alpha = 0f
         val animator = ValueAnimator.ofFloat(0f, 1f)
-        animator.duration = 220
+        animator.duration = 260
         animator.interpolator = DecelerateInterpolator()
         animator.addUpdateListener { animation ->
             val fraction = animation.animatedFraction
@@ -964,19 +1003,140 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
                 leftMargin = left
                 topMargin = top
             }
-            (iconContainer.background as? GradientDrawable)?.cornerRadius =
-                intLerp(dpToPx(14), 0, fraction).toFloat()
-            overlay.alpha = fraction
+            (iconContainer.background as? GradientDrawable)?.let {
+                it.cornerRadius = floatLerp(cornerRadius, 0f, fraction)
+                it.setColor(
+                    Color.argb(
+                        (180 * (1f - fraction)).toInt().coerceIn(0, 255),
+                        38,
+                        38,
+                        38
+                    )
+                )
+            }
+            scrim.setBackgroundColor(
+                Color.argb((110 * fraction).toInt().coerceIn(0, 255), 0, 0, 0)
+            )
+            icon.alpha = (1f - fraction).coerceIn(0f, 1f)
         }
         launchOverlayAnimator = animator
         animator.start()
         launcherRoot.postDelayed({
             if (launchOverlay === overlay) cleanupLaunchOverlay()
-        }, 500)
+        }, 600)
+    }
+
+    private fun showReturnOverlay(
+        bounds: Rect,
+        cornerRadius: Float,
+        iconDrawable: android.graphics.drawable.Drawable?
+    ) {
+        cleanupLaunchOverlay()
+        if (!::launcherRoot.isInitialized || !canAnimateView(launcherRoot)) return
+        val rootLocation = IntArray(2)
+        launcherRoot.getLocationOnScreen(rootLocation)
+        val targetWidth = bounds.width().coerceIn(1, launcherRoot.width)
+        val targetHeight = bounds.height().coerceIn(1, launcherRoot.height)
+        val targetLeft = (bounds.left - rootLocation[0]).coerceIn(
+            0,
+            (launcherRoot.width - targetWidth).coerceAtLeast(0)
+        )
+        val targetTop = (bounds.top - rootLocation[1]).coerceIn(
+            0,
+            (launcherRoot.height - targetHeight).coerceAtLeast(0)
+        )
+        val overlay = FrameLayout(this).apply {
+            isClickable = true
+            isFocusable = true
+        }
+        val scrim = View(this)
+        overlay.addView(
+            scrim,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        val iconContainer = FrameLayout(this).apply {
+            background = GradientDrawable().apply {
+                this.cornerRadius = 0f
+                setColor(Color.argb(120, 38, 38, 38))
+            }
+            isClickable = false
+            isFocusable = false
+        }
+        val icon = ImageView(this).apply {
+            setImageDrawable(
+                iconDrawable ?: ContextCompat.getDrawable(
+                    this@LauncherActivity,
+                    android.R.drawable.sym_def_app_icon
+                )
+            )
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setPadding(dpToPx(4), dpToPx(4), dpToPx(4), dpToPx(4))
+            alpha = 0f
+        }
+        iconContainer.addView(
+            icon,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        overlay.addView(
+            iconContainer,
+            FrameLayout.LayoutParams(launcherRoot.width, launcherRoot.height)
+        )
+        launcherRoot.addView(
+            overlay,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        launchOverlay = overlay
+        val animator = ValueAnimator.ofFloat(0f, 1f)
+        animator.duration = 260
+        animator.interpolator = DecelerateInterpolator()
+        animator.addUpdateListener { animation ->
+            val fraction = animation.animatedFraction
+            val width = intLerp(launcherRoot.width, targetWidth, fraction)
+            val height = intLerp(launcherRoot.height, targetHeight, fraction)
+            val left = intLerp(0, targetLeft, fraction)
+            val top = intLerp(0, targetTop, fraction)
+            iconContainer.layoutParams = FrameLayout.LayoutParams(width, height).apply {
+                leftMargin = left
+                topMargin = top
+            }
+            (iconContainer.background as? GradientDrawable)?.let {
+                it.cornerRadius = floatLerp(0f, cornerRadius, fraction)
+                it.setColor(
+                    Color.argb(
+                        (120 * (1f - fraction)).toInt().coerceIn(0, 255),
+                        38,
+                        38,
+                        38
+                    )
+                )
+            }
+            scrim.setBackgroundColor(
+                Color.argb((80 * (1f - fraction)).toInt().coerceIn(0, 255), 0, 0, 0)
+            )
+            icon.alpha = fraction.coerceIn(0f, 1f)
+        }
+        launchOverlayAnimator = animator
+        animator.start()
+        launcherRoot.postDelayed({
+            if (launchOverlay === overlay) cleanupLaunchOverlay()
+        }, 320)
     }
 
     private fun cleanupLaunchOverlay() {
-        launchOverlayAnimator?.cancel()
+        try {
+            launchOverlayAnimator?.cancel()
+        } catch (t: Throwable) {
+            Log.w("DdexLauncher", "Unable to cancel transition animator", t)
+        }
         launchOverlayAnimator = null
         launchOverlay?.let { (it.parent as? ViewGroup)?.removeView(it) }
         launchOverlay = null
@@ -1803,9 +1963,17 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         }
         resetHomeMotion()
         returnSourceView = sourceView
+        returnAppInfo = resolvedApp
+        returnBounds = captureGlobalRect(sourceView)
+        returnCornerRadius = captureCornerRadius(sourceView)
         returnAnimationPending = true
         animateLaunchHandoff(sourceView)
-        showLaunchOverlay(sourceView, resolvedApp)
+        try {
+            showLaunchOverlay(sourceView, resolvedApp)
+        } catch (t: Throwable) {
+            Log.w("DdexLauncher", "Unable to show launch overlay", t)
+            cleanupLaunchOverlay()
+        }
         val options = createLaunchOptions(sourceView)
         try {
             if (resolvedApp.profileKey != null) {
@@ -1818,6 +1986,8 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         } catch (t: Throwable) {
             returnAnimationPending = false
             returnSourceView = null
+            returnAppInfo = null
+            returnBounds = null
             cleanupLaunchOverlay()
             resetViewMotion(sourceView)
             Log.w("DdexLauncher", "Unable to launch app", t)
@@ -1917,20 +2087,41 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         if (!::homeContent.isInitialized || safeMode) return
         returnAnimationPending = false
         val targetView = returnSourceView
+        val savedBounds = returnBounds
+        val savedApp = returnAppInfo
+        val savedRadius = returnCornerRadius
         resetHomeMotion()
-        if (drawerVisible) toggleDrawer(false) else settleDrawerImmediately()
-        if (!canAnimateView(homeContent)) {
-            resetViewMotion(homeContent)
+        returnAppInfo = null
+        returnBounds = null
+        try {
+            if (drawerVisible) toggleDrawer(false) else settleDrawerImmediately()
+            if (!canAnimateView(homeContent)) {
+                resetViewMotion(homeContent)
+                return
+            }
+            val generation = motionGeneration
+            if (!animateReturnView(homeContent, generation)) return
+            if (::dockContainer.isInitialized && !animateReturnView(dockContainer, generation)) return
+            if (targetView != null && targetView.isAttachedToWindow && targetView.isShown) {
+                if (!animateReturnView(targetView, generation)) return
+            }
+            val bounds = captureGlobalRect(targetView) ?: savedBounds
+            if (bounds != null) {
+                val iconDrawable = (targetView as? ImageView)?.drawable ?: savedApp?.icon
+                try {
+                    showReturnOverlay(
+                        bounds,
+                        savedRadius.takeIf { it > 0f } ?: dpToPx(14).toFloat(),
+                        iconDrawable
+                    )
+                } catch (t: Throwable) {
+                    Log.w("DdexLauncher", "Unable to show return overlay", t)
+                    cleanupLaunchOverlay()
+                }
+            }
+        } finally {
             returnSourceView = null
-            return
         }
-        val generation = motionGeneration
-        if (!animateReturnView(homeContent, generation)) return
-        if (::dockContainer.isInitialized && !animateReturnView(dockContainer, generation)) return
-        if (targetView != null && targetView.isAttachedToWindow && targetView.isShown) {
-            if (!animateReturnView(targetView, generation)) return
-        }
-        returnSourceView = null
     }
 
     private fun animateReturnView(view: View, generation: Int): Boolean {
@@ -1997,7 +2188,13 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
     private fun resetHomeMotion() {
         motionGeneration++
         cleanupLaunchOverlay()
-        returnSprings.forEach { it.cancel() }
+        returnSprings.forEach { spring ->
+            try {
+                spring.cancel()
+            } catch (t: Throwable) {
+                Log.w("DdexLauncher", "Unable to cancel return spring", t)
+            }
+        }
         returnSprings.clear()
         if (::homeContainer.isInitialized) {
             homeContainer.animate().cancel()

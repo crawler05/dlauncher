@@ -38,6 +38,12 @@ android {
                 keyAlias = releaseKeyAlias.get()
                 keyPassword = releaseKeyPassword.get()
             }
+            getByName("debug") {
+                storeFile = file(releaseKeystorePath.get())
+                storePassword = releaseStorePassword.get()
+                keyAlias = releaseKeyAlias.get()
+                keyPassword = releaseKeyPassword.get()
+            }
         }
     }
 

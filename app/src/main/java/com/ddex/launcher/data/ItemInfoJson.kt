@@ -106,6 +106,8 @@ object ItemInfoJson {
                 )
             }
             "folder" -> {
+                val title = obj.optString("title")
+                if (isBrokenWidgetTitle(title)) return null
                 val itemsArray = obj.optJSONArray("items")
                 val items = itemsArray?.let { array ->
                     (0 until array.length()).mapNotNull { index ->
@@ -119,13 +121,20 @@ object ItemInfoJson {
                     spanX = spanX,
                     spanY = spanY,
                     page = page,
-                    title = obj.optString("title"),
+                    title = title,
                     items = items
                 )
             }
             "error", "placeholder", "widget_error" -> null
             else -> null
         }
+    }
+
+    private fun isBrokenWidgetTitle(title: String): Boolean {
+        val normalized = title.trim().lowercase()
+        return normalized.contains("widget") &&
+                (normalized.contains("could") || normalized.contains("error") ||
+                        normalized.contains("fail"))
     }
 
     private fun JSONObject.optionalString(key: String): String? =

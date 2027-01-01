@@ -59,7 +59,7 @@ class AppDrawerAdapter(
             }
 
             labelView.textSize = settings.labelSizeSp.toFloat()
-            itemView.setOnClickListener { onAppClick(appInfo, itemView) }
+            itemView.setOnClickListener { onAppClick(appInfo, iconView) }
             if (onAppDrag != null) {
                 itemView.setOnLongClickListener(null)
                 onAppDrag.invoke(itemView, appInfo)
