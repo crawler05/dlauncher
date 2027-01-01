@@ -154,7 +154,7 @@ class WidgetHost(
         Log.w(TAG, "Unable to list widget providers", e)
         emptyList()
     } catch (t: Throwable) {
-        Log.w(TAG, "Unable to list widget providers", e)
+        Log.w(TAG, "Unable to list widget providers", t)
         emptyList()
     }
 

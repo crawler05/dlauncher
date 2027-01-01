@@ -534,7 +534,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
                 if (folder.title == "Google Search") openGoogleSearch() else openDrawerAndFocusSearch()
             }
             setOnLongClickListener {
-                showHomeOptionsMenu(card)
+                showHomeOptionsMenu(this)
                 true
             }
         }
