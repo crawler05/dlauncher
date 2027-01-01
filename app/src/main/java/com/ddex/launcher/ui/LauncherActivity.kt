@@ -1336,14 +1336,6 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         val targetY = (if (show) minY else maxY).coerceIn(minY, maxY)
         drawerContainer.translationY = drawerContainer.translationY.coerceIn(minY, maxY)
         val spring = SpringAnimation(drawerContainer, DynamicAnimation.TRANSLATION_Y, targetY)
-        configureBoundedSpring(
-            spring,
-            targetValue = targetY,
-            minValue = minY,
-            maxValue = maxY,
-            currentValue = drawerContainer.translationY,
-            startVelocity = velocityY
-        )
         spring.addEndListener { animation, _, _, _ ->
             if (drawerSpring !== animation || drawerVisible != show) return@addEndListener
             drawerContainer.translationY = targetY
@@ -1357,8 +1349,21 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
             drawerSpring = null
         }
         drawerSpring = spring
-        spring.start()
-        drawerContainer.animate().alpha(if (show) 1f else 0f).setDuration(220).start()
+        val started = startSpringSafely(
+            spring = spring,
+            targetValue = targetY,
+            minValue = minY,
+            maxValue = maxY,
+            currentValue = drawerContainer.translationY,
+            onFailure = {
+                drawerSpring = null
+                settleDrawerImmediately()
+            },
+            startVelocity = velocityY
+        )
+        if (started) {
+            drawerContainer.animate().alpha(if (show) 1f else 0f).setDuration(220).start()
+        }
     }
 
     private fun closeDrawerImmediately() {
@@ -1420,9 +1425,15 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         val lower = if (finiteBounds) minOf(minValue, maxValue) else -Float.MAX_VALUE
         val upper = if (finiteBounds) maxOf(minValue, maxValue) else Float.MAX_VALUE
         val safeTarget = if (targetValue.isFinite()) targetValue.coerceIn(lower, upper) else lower
-        val safeCurrent = if (currentValue.isFinite()) currentValue.coerceIn(lower, upper) else safeTarget
-        spring.setMinValue(lower)
-        spring.setMaxValue(upper)
+        val safeMin = minOf(lower, safeTarget)
+        val safeMax = maxOf(upper, safeTarget)
+        val safeCurrent = if (currentValue.isFinite()) {
+            currentValue.coerceIn(safeMin, safeMax)
+        } else {
+            safeTarget
+        }
+        spring.setMinValue(safeMin)
+        spring.setMaxValue(safeMax)
         spring.setStartValue(safeCurrent)
         spring.spring = SpringForce(safeTarget).apply {
             stiffness = SpringForce.STIFFNESS_MEDIUM
@@ -1430,6 +1441,42 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         }
         if (startVelocity != 0f && startVelocity.isFinite()) spring.setStartVelocity(startVelocity)
         return spring
+    }
+
+    private fun startSpringSafely(
+        spring: SpringAnimation,
+        targetValue: Float,
+        minValue: Float,
+        maxValue: Float,
+        currentValue: Float,
+        onFailure: () -> Unit,
+        startVelocity: Float = 0f
+    ): Boolean {
+        return try {
+            configureBoundedSpring(
+                spring,
+                targetValue,
+                minValue,
+                maxValue,
+                currentValue,
+                startVelocity
+            )
+            spring.start()
+            true
+        } catch (t: Throwable) {
+            Log.w("DdexLauncher", "Spring animation failed; restoring resting state", t)
+            try {
+                spring.cancel()
+            } catch (cancelError: Throwable) {
+                Log.w("DdexLauncher", "Unable to cancel failed spring", cancelError)
+            }
+            try {
+                onFailure()
+            } catch (fallbackError: Throwable) {
+                Log.w("DdexLauncher", "Unable to restore resting state", fallbackError)
+            }
+            false
+        }
     }
 
     private fun animateLauncherReturn() {
@@ -1448,30 +1495,34 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         homeContent.scaleY = 0.94f
         homeContent.alpha = 0.55f
         homeContent.translationY = dpToPx(8).toFloat()
-        val scaleXSpring = configureBoundedSpring(
-            SpringAnimation(homeContent, DynamicAnimation.SCALE_X, 1f),
-            targetValue = 1f,
-            minValue = 0.5f,
-            maxValue = 1.1f,
-            currentValue = homeContent.scaleX
-        )
+        val scaleXSpring = SpringAnimation(homeContent, DynamicAnimation.SCALE_X, 1f)
         scaleXSpring.addEndListener { _, _, _, _ ->
             if (generation == motionGeneration) homeContent.scaleX = 1f
         }
         returnSprings += scaleXSpring
-        scaleXSpring.start()
-        val scaleYSpring = configureBoundedSpring(
-            SpringAnimation(homeContent, DynamicAnimation.SCALE_Y, 1f),
+        val scaleXStarted = startSpringSafely(
+            spring = scaleXSpring,
             targetValue = 1f,
             minValue = 0.5f,
             maxValue = 1.1f,
-            currentValue = homeContent.scaleY
+            currentValue = homeContent.scaleX,
+            onFailure = { resetHomeMotion() }
         )
+        if (!scaleXStarted) return
+        val scaleYSpring = SpringAnimation(homeContent, DynamicAnimation.SCALE_Y, 1f)
         scaleYSpring.addEndListener { _, _, _, _ ->
             if (generation == motionGeneration) homeContent.scaleY = 1f
         }
         returnSprings += scaleYSpring
-        scaleYSpring.start()
+        val scaleYStarted = startSpringSafely(
+            spring = scaleYSpring,
+            targetValue = 1f,
+            minValue = 0.5f,
+            maxValue = 1.1f,
+            currentValue = homeContent.scaleY,
+            onFailure = { resetHomeMotion() }
+        )
+        if (!scaleYStarted) return
         homeContent.animate().alpha(1f).translationY(0f).setDuration(240).withEndAction {
             if (generation != motionGeneration) return@withEndAction
             homeContent.alpha = 1f
@@ -1537,13 +1588,6 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         homeContainer.translationX = startX
         homeContainer.alpha = 0.45f
         val spring = SpringAnimation(homeContainer, DynamicAnimation.TRANSLATION_X, 0f)
-        configureBoundedSpring(
-            spring,
-            targetValue = 0f,
-            minValue = minX,
-            maxValue = maxX,
-            currentValue = startX
-        )
         spring.addEndListener { _, _, _, _ ->
             if (generation != motionGeneration || pageSpring !== spring) return@addEndListener
             homeContainer.translationX = 0f
@@ -1551,8 +1595,15 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
             pageSpring = null
         }
         pageSpring = spring
-        spring.start()
-        homeContainer.animate().alpha(1f).setDuration(240).start()
+        val started = startSpringSafely(
+            spring = spring,
+            targetValue = 0f,
+            minValue = minX,
+            maxValue = maxX,
+            currentValue = startX,
+            onFailure = { resetHomeMotion() }
+        )
+        if (started) homeContainer.animate().alpha(1f).setDuration(240).start()
     }
 
     private fun addHomePage(animate: Boolean = true) {
@@ -1574,13 +1625,6 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
             homeContainer.translationX = startX
             homeContainer.alpha = 0.45f
             val spring = SpringAnimation(homeContainer, DynamicAnimation.TRANSLATION_X, 0f)
-            configureBoundedSpring(
-                spring,
-                targetValue = 0f,
-                minValue = 0f,
-                maxValue = startX,
-                currentValue = startX
-            )
             spring.addEndListener { _, _, _, _ ->
                 if (generation != motionGeneration || pageSpring !== spring) return@addEndListener
                 homeContainer.translationX = 0f
@@ -1588,8 +1632,15 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
                 pageSpring = null
             }
             pageSpring = spring
-            spring.start()
-            homeContainer.animate().alpha(1f).setDuration(240).start()
+            val started = startSpringSafely(
+                spring = spring,
+                targetValue = 0f,
+                minValue = 0f,
+                maxValue = startX,
+                currentValue = startX,
+                onFailure = { resetHomeMotion() }
+            )
+            if (started) homeContainer.animate().alpha(1f).setDuration(240).start()
         } else {
             resetHomeMotion()
         }
@@ -1730,7 +1781,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         cleanupDragOverlay()
         val size = dpToPx(settings.iconSizeDp).coerceAtLeast(1)
         val highlight = View(this).apply {
-            setBackgroundColor(Color.argb(80, 76, 175, 80))
+            setBackgroundColor(Color.TRANSPARENT)
             visibility = View.INVISIBLE
             isClickable = false
             isFocusable = false
@@ -1759,7 +1810,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
             dragTargetPage = currentPage
             dragTargetValid = settings.dockSlots().getOrNull(index) == null ||
                     source.kind == AppDragController.Kind.DOCK
-            positionDockHighlight(index, dragTargetValid)
+            positionDockHighlight(index)
             return
         }
         dragTargetDockIndex = null
@@ -1794,7 +1845,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         dragTargetCellX = cellX
         dragTargetCellY = cellY
         dragTargetValid = valid
-        positionHomeHighlight(homeLocation, cellX, cellY, cellWidth, cellHeight, valid)
+        positionHomeHighlight(homeLocation, cellX, cellY, cellWidth, cellHeight)
     }
 
     private fun handleDragEdges(event: MotionEvent) {
@@ -1837,8 +1888,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         cellX: Int,
         cellY: Int,
         cellWidth: Int,
-        cellHeight: Int,
-        valid: Boolean
+        cellHeight: Int
     ) {
         val highlight = dragHighlight ?: return
         val rootLocation = IntArray(2)
@@ -1847,11 +1897,11 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
             leftMargin = homeLocation[0] - rootLocation[0] + cellX * cellWidth
             topMargin = homeLocation[1] - rootLocation[1] + cellY * cellHeight
         }
-        highlight.setBackgroundColor(if (valid) Color.argb(80, 76, 175, 80) else Color.argb(80, 244, 67, 54))
+        highlight.setBackgroundColor(Color.TRANSPARENT)
         highlight.visibility = View.VISIBLE
     }
 
-    private fun positionDockHighlight(index: Int, valid: Boolean) {
+    private fun positionDockHighlight(index: Int) {
         val highlight = dragHighlight ?: return
         val dockLocation = IntArray(2)
         val rootLocation = IntArray(2)
@@ -1862,7 +1912,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
             leftMargin = dockLocation[0] - rootLocation[0] + index * slotWidth
             topMargin = dockLocation[1] - rootLocation[1]
         }
-        highlight.setBackgroundColor(if (valid) Color.argb(80, 76, 175, 80) else Color.argb(80, 244, 67, 54))
+        highlight.setBackgroundColor(Color.TRANSPARENT)
         highlight.visibility = View.VISIBLE
     }
 
