@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<backup-rules>
+    <exclude domain="sharedpref" path="ddex_launcher_settings.xml" />
+    <exclude domain="file" path="app_overrides.json" />
+    <exclude domain="file" path="layout.json" />
+</backup-rules>

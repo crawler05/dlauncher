@@ -1,0 +1,202 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/settings_bg">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="16dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="16dp"
+            android:text="@string/settings_title"
+            android:textColor="@color/text_primary"
+            android:textSize="24sp"
+            android:textStyle="bold" />
+
+        <!-- Grid section -->
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Grid &amp; Sizing"
+            android:textColor="@color/text_accent"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+
+        <Switch
+            android:id="@+id/switch_grid_columns"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Grid Columns"
+            android:textColor="@color/text_primary" />
+
+        <Switch
+            android:id="@+id/switch_grid_rows"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Grid Rows"
+            android:textColor="@color/text_primary" />
+
+        <Switch
+            android:id="@+id/switch_drawer_columns"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Drawer Columns"
+            android:textColor="@color/text_primary" />
+
+        <Switch
+            android:id="@+id/switch_icon_size"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Icon Size"
+            android:textColor="@color/text_primary" />
+
+        <Switch
+            android:id="@+id/switch_label_size"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Label Size"
+            android:textColor="@color/text_primary" />
+
+        <!-- Visual section -->
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="Visual &amp; Layout"
+            android:textColor="@color/text_accent"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+
+        <Switch
+            android:id="@+id/toggle_show_labels"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Show Labels"
+            android:textColor="@color/text_primary" />
+
+        <Switch
+            android:id="@+id/toggle_show_dock"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Show Dock"
+            android:textColor="@color/text_primary" />
+
+        <Switch
+            android:id="@+id/toggle_show_search"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Show Search Bar"
+            android:textColor="@color/text_primary" />
+
+        <Switch
+            android:id="@+id/toggle_dark_theme"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Dark Theme"
+            android:textColor="@color/text_primary" />
+
+        <!-- Gestures section -->
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="Gestures &amp; Animations"
+            android:textColor="@color/text_accent"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+
+        <Switch
+            android:id="@+id/toggle_double_tap_lock"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Double-Tap to Lock"
+            android:textColor="@color/text_primary" />
+
+        <Switch
+            android:id="@+id/toggle_widget_snap"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Widget Resize Snap"
+            android:textColor="@color/text_primary" />
+
+        <!-- Actions section -->
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="Actions"
+            android:textColor="@color/text_accent"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btn_set_default"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Set as Default Launcher" />
+
+        <Button
+            android:id="@+id/btn_export_backup"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Export Backup" />
+
+        <Button
+            android:id="@+id/btn_import_backup"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Import Backup" />
+
+        <!-- About section -->
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="About"
+            android:textColor="@color/text_accent"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="ddex tech"
+            android:textColor="@color/text_primary"
+            android:textSize="14sp" />
+
+        <TextView
+            android:id="@+id/link_github"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="github.com/crawler05"
+            android:textColor="@color/text_link"
+            android:textSize="14sp" />
+
+        <TextView
+            android:id="@+id/link_telegram"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="@addex_05"
+            android:textColor="@color/text_link"
+            android:textSize="14sp" />
+
+        <TextView
+            android:id="@+id/text_version"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:textColor="@color/text_secondary"
+            android:textSize="12sp" />
+
+    </LinearLayout>
+</ScrollView>
