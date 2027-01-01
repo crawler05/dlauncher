@@ -62,7 +62,7 @@
         android:layout_height="match_parent"
         android:background="@color/drawer_bg"
         android:alpha="0"
-        android:translationY="1000"
+        android:translationY="1000dp"
         android:visibility="gone"
         android:clickable="true"
         android:focusable="true">
