@@ -1315,10 +1315,14 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         drawerContainer.animate().cancel()
         drawerVisible = show
         if (show) drawerContainer.visibility = View.VISIBLE
-        if (drawerTravelHeight() <= 0) {
+        if (!canAnimateView(drawerContainer) || drawerTravelHeight() <= 0) {
             drawerContainer.post {
                 if (!::drawerContainer.isInitialized || safeMode || drawerVisible != show) return@post
-                if (drawerTravelHeight() > 0) toggleDrawer(show, velocityY) else settleDrawerImmediately()
+                if (canAnimateView(drawerContainer) && drawerTravelHeight() > 0) {
+                    toggleDrawer(show, velocityY)
+                } else {
+                    settleDrawerImmediately()
+                }
             }
             return
         }
@@ -1332,13 +1336,14 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         val targetY = (if (show) minY else maxY).coerceIn(minY, maxY)
         drawerContainer.translationY = drawerContainer.translationY.coerceIn(minY, maxY)
         val spring = SpringAnimation(drawerContainer, DynamicAnimation.TRANSLATION_Y, targetY)
-        spring.setMinValue(minY)
-        spring.setMaxValue(maxY)
-        spring.spring = SpringForce(targetY).apply {
-            stiffness = SpringForce.STIFFNESS_MEDIUM
-            dampingRatio = SpringForce.DAMPING_RATIO_NO_BOUNCY
-        }
-        if (velocityY != 0f && velocityY.isFinite()) spring.setStartVelocity(velocityY)
+        configureBoundedSpring(
+            spring,
+            targetValue = targetY,
+            minValue = minY,
+            maxValue = maxY,
+            currentValue = drawerContainer.translationY,
+            startVelocity = velocityY
+        )
         spring.addEndListener { animation, _, _, _ ->
             if (drawerSpring !== animation || drawerVisible != show) return@addEndListener
             drawerContainer.translationY = targetY
@@ -1400,38 +1405,73 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         }
     }
 
+    private fun canAnimateView(view: View): Boolean =
+        view.width > 0 && view.height > 0 && ViewCompat.isLaidOut(view)
+
+    private fun configureBoundedSpring(
+        spring: SpringAnimation,
+        targetValue: Float,
+        minValue: Float,
+        maxValue: Float,
+        currentValue: Float,
+        startVelocity: Float = 0f
+    ): SpringAnimation {
+        val finiteBounds = minValue.isFinite() && maxValue.isFinite()
+        val lower = if (finiteBounds) minOf(minValue, maxValue) else -Float.MAX_VALUE
+        val upper = if (finiteBounds) maxOf(minValue, maxValue) else Float.MAX_VALUE
+        val safeTarget = if (targetValue.isFinite()) targetValue.coerceIn(lower, upper) else lower
+        val safeCurrent = if (currentValue.isFinite()) currentValue.coerceIn(lower, upper) else safeTarget
+        spring.setMinValue(lower)
+        spring.setMaxValue(upper)
+        spring.setStartValue(safeCurrent)
+        spring.spring = SpringForce(safeTarget).apply {
+            stiffness = SpringForce.STIFFNESS_MEDIUM
+            dampingRatio = SpringForce.DAMPING_RATIO_NO_BOUNCY
+        }
+        if (startVelocity != 0f && startVelocity.isFinite()) spring.setStartVelocity(startVelocity)
+        return spring
+    }
+
     private fun animateLauncherReturn() {
         if (!::homeContent.isInitialized || safeMode) return
         returnAnimationPending = false
         resetHomeMotion()
-        val generation = motionGeneration
         if (drawerVisible) toggleDrawer(false) else settleDrawerImmediately()
+        if (!canAnimateView(homeContent)) {
+            resetViewMotion(homeContent)
+            return
+        }
+        val generation = motionGeneration
         homeContent.pivotX = homeContent.width / 2f
         homeContent.pivotY = homeContent.height / 2f
         homeContent.scaleX = 0.94f
         homeContent.scaleY = 0.94f
         homeContent.alpha = 0.55f
         homeContent.translationY = dpToPx(8).toFloat()
-        returnSprings += SpringAnimation(homeContent, DynamicAnimation.SCALE_X, 1f).apply {
-            spring = SpringForce().apply {
-                stiffness = SpringForce.STIFFNESS_MEDIUM
-                dampingRatio = SpringForce.DAMPING_RATIO_NO_BOUNCY
-            }
-            addEndListener { _, _, _, _ ->
-                if (generation == motionGeneration) homeContent.scaleX = 1f
-            }
-            start()
+        val scaleXSpring = configureBoundedSpring(
+            SpringAnimation(homeContent, DynamicAnimation.SCALE_X, 1f),
+            targetValue = 1f,
+            minValue = 0.5f,
+            maxValue = 1.1f,
+            currentValue = homeContent.scaleX
+        )
+        scaleXSpring.addEndListener { _, _, _, _ ->
+            if (generation == motionGeneration) homeContent.scaleX = 1f
         }
-        returnSprings += SpringAnimation(homeContent, DynamicAnimation.SCALE_Y, 1f).apply {
-            spring = SpringForce().apply {
-                stiffness = SpringForce.STIFFNESS_MEDIUM
-                dampingRatio = SpringForce.DAMPING_RATIO_NO_BOUNCY
-            }
-            addEndListener { _, _, _, _ ->
-                if (generation == motionGeneration) homeContent.scaleY = 1f
-            }
-            start()
+        returnSprings += scaleXSpring
+        scaleXSpring.start()
+        val scaleYSpring = configureBoundedSpring(
+            SpringAnimation(homeContent, DynamicAnimation.SCALE_Y, 1f),
+            targetValue = 1f,
+            minValue = 0.5f,
+            maxValue = 1.1f,
+            currentValue = homeContent.scaleY
+        )
+        scaleYSpring.addEndListener { _, _, _, _ ->
+            if (generation == motionGeneration) homeContent.scaleY = 1f
         }
+        returnSprings += scaleYSpring
+        scaleYSpring.start()
         homeContent.animate().alpha(1f).translationY(0f).setDuration(240).withEndAction {
             if (generation != motionGeneration) return@withEndAction
             homeContent.alpha = 1f
@@ -1486,18 +1526,24 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
             return
         }
         renderHomeItems(settings.loadLayout())
-        if (!animate || homeContainer.width <= 0) {
+        if (!animate || !canAnimateView(homeContainer)) {
             resetHomeMotion()
             return
         }
         val generation = motionGeneration
-        homeContainer.translationX = direction * homeContainer.width.toFloat()
+        val startX = direction * homeContainer.width.toFloat()
+        val minX = minOf(0f, startX)
+        val maxX = maxOf(0f, startX)
+        homeContainer.translationX = startX
         homeContainer.alpha = 0.45f
         val spring = SpringAnimation(homeContainer, DynamicAnimation.TRANSLATION_X, 0f)
-        spring.spring = SpringForce().apply {
-            stiffness = SpringForce.STIFFNESS_MEDIUM
-            dampingRatio = SpringForce.DAMPING_RATIO_NO_BOUNCY
-        }
+        configureBoundedSpring(
+            spring,
+            targetValue = 0f,
+            minValue = minX,
+            maxValue = maxX,
+            currentValue = startX
+        )
         spring.addEndListener { _, _, _, _ ->
             if (generation != motionGeneration || pageSpring !== spring) return@addEndListener
             homeContainer.translationX = 0f
@@ -1521,16 +1567,20 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
             return
         }
         renderHomeItems(items)
-        if (animate && homeContainer.width > 0) {
+        if (animate && canAnimateView(homeContainer)) {
             resetHomeMotion()
             val generation = motionGeneration
-            homeContainer.translationX = homeContainer.width.toFloat()
+            val startX = homeContainer.width.toFloat()
+            homeContainer.translationX = startX
             homeContainer.alpha = 0.45f
             val spring = SpringAnimation(homeContainer, DynamicAnimation.TRANSLATION_X, 0f)
-            spring.spring = SpringForce().apply {
-                stiffness = SpringForce.STIFFNESS_MEDIUM
-                dampingRatio = SpringForce.DAMPING_RATIO_NO_BOUNCY
-            }
+            configureBoundedSpring(
+                spring,
+                targetValue = 0f,
+                minValue = 0f,
+                maxValue = startX,
+                currentValue = startX
+            )
             spring.addEndListener { _, _, _, _ ->
                 if (generation != motionGeneration || pageSpring !== spring) return@addEndListener
                 homeContainer.translationX = 0f
