@@ -63,17 +63,18 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        safeMode = CrashReporter.isSafeMode(this) || CrashReporter.readReport(this) != null
+        if (safeMode) {
+            setContentView(FrameLayout(this))
+            showCrashReportDialog()
+            return
+        }
         settings = LauncherSettings(this)
         widgetHost = WidgetHost(this)
         iconPackManager = IconPackManager(this)
         iconPackLoader = IconPackLoader(this)
 
         setContentView(R.layout.activity_launcher)
-        safeMode = CrashReporter.isSafeMode(this) || CrashReporter.readReport(this) != null
-        if (safeMode) {
-            showCrashReportDialog()
-            return
-        }
         try {
             initViews()
         } catch (e: Exception) {
@@ -212,7 +213,11 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         val columns = settings.gridColumns.coerceAtLeast(1)
         val rows = settings.gridRows.coerceAtLeast(1)
         if (homeContainer.width == 0 || homeContainer.height == 0) {
-            homeContainer.post { renderHomeItems(items) }
+            homeContainer.post {
+                if (homeContainer.width > 0 && homeContainer.height > 0) {
+                    renderHomeItems(items)
+                }
+            }
             return
         }
         val validItems = items.filter { item ->
@@ -585,11 +590,14 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
 
     override fun onPause() {
         super.onPause()
-        widgetHost.stopListening()
+        if (::widgetHost.isInitialized) {
+            widgetHost.stopListening()
+        }
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (safeMode || !::widgetHost.isInitialized) return
         if (requestCode == WidgetHost.REQUEST_PICK_APPWIDGET) {
             widgetHost.handlePickWidgetResult(resultCode, data) { appWidgetId, provider ->
                 if (appWidgetId != -1 && provider != null) {
