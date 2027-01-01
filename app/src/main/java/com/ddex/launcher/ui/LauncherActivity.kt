@@ -1332,9 +1332,9 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         val targetY = (if (show) minY else maxY).coerceIn(minY, maxY)
         drawerContainer.translationY = drawerContainer.translationY.coerceIn(minY, maxY)
         val spring = SpringAnimation(drawerContainer, DynamicAnimation.TRANSLATION_Y, targetY)
+        spring.setMinValue(minY)
+        spring.setMaxValue(maxY)
         spring.spring = SpringForce(targetY).apply {
-            minValue = minY
-            maxValue = maxY
             stiffness = SpringForce.STIFFNESS_MEDIUM
             dampingRatio = SpringForce.DAMPING_RATIO_NO_BOUNCY
         }
