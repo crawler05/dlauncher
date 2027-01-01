@@ -1139,6 +1139,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         drawerSearch.isFocusable = true
         drawerSearch.isFocusableInTouchMode = true
         drawerSearch.post {
+            if (!drawerVisible) return@post
             drawerSearch.requestFocus()
             showKeyboard(drawerSearch)
         }
@@ -1229,7 +1230,6 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
             Log.w("DdexLauncher", "Unable to launch app", t)
             Toast.makeText(this, "Could not open app", Toast.LENGTH_SHORT).show()
         }
-        if (drawerVisible) toggleDrawer(false)
     }
 
     private fun animateLauncherReturn() {
@@ -1717,7 +1717,9 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
             return
         }
         currentPage = settings.activePage.coerceAtLeast(0)
-        if (drawerVisible) toggleDrawer(false) else settleDrawerImmediately()
+        if (!returnAnimationPending) {
+            if (drawerVisible) toggleDrawer(false) else settleDrawerImmediately()
+        }
         loadHomeScreen()
         renderDock()
         if (returnAnimationPending) {
@@ -1734,7 +1736,6 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         returnAnimationPending = true
         currentPage = settings.defaultPage
         settings.activePage = currentPage
-        if (drawerVisible) toggleDrawer(false)
         loadHomeScreen()
         homeContainer.post {
             if (returnAnimationPending) animateLauncherReturn()
