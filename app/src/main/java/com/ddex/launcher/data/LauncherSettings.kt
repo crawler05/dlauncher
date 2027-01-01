@@ -129,7 +129,10 @@ class LauncherSettings(context: Context) {
     }
 
     fun saveDockSlots(slots: List<String?>) {
-        dockApps = List(dockSlotCount) { index -> slots.getOrNull(index).orEmpty() }
+        val size = maxOf(dockSlotCount, slots.size, dockApps.size)
+        dockApps = List(size) { index ->
+            if (index < slots.size) slots[index].orEmpty() else dockApps.getOrNull(index).orEmpty()
+        }
     }
 
     fun ensurePageOrder(items: List<ItemInfo>): List<Int> {
@@ -298,12 +301,13 @@ class LauncherSettings(context: Context) {
             widgetResizeSnap = backup.widgetResizeSnap
             defaultPage = backup.defaultPage
             activePage = backup.activePage
-            dockSlotCount = backup.dockSlotCount.coerceIn(3, 6)
-            pageOrder = backup.pageOrder.ifEmpty { listOf(0) }
-            dockApps = backup.dockApps
-            saveAppOverrides(backup.appOverrides)
-            saveLayout(backup.layout)
-            ensurePageOrder(backup.layout)
+            dockSlotCount = backup.dockSlotCount.takeIf { it in 3..6 } ?: 4
+            pageOrder = backup.pageOrder.orEmpty().ifEmpty { listOf(0) }
+            dockApps = backup.dockApps.orEmpty()
+            saveAppOverrides(backup.appOverrides.orEmpty())
+            val importedLayout = backup.layout.orEmpty()
+            saveLayout(importedLayout)
+            ensurePageOrder(importedLayout)
             saveDockSlots(dockSlots())
             true
         } catch (e: Exception) {

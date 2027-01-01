@@ -130,7 +130,9 @@ class SettingsActivity : AppCompatActivity() {
             ) {
                 val count = position + 3
                 if (count == settings.dockSlotCount) return
-                val oldSlots = settings.dockSlots().toMutableList()
+                val oldSlots = settings.dockApps.map { value ->
+                    value.takeIf { it.isNotEmpty() }
+                }.toMutableList()
                 settings.dockSlotCount = count
                 while (oldSlots.size < count) oldSlots += null
                 settings.saveDockSlots(oldSlots)

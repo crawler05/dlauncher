@@ -75,19 +75,28 @@ object GridPlacement {
         }
     }
 
-    fun normalize(items: List<ItemInfo>, columns: Int, rows: Int): List<ItemInfo> {
+    fun normalize(
+        items: List<ItemInfo>,
+        columns: Int,
+        rows: Int,
+        existingPages: List<Int> = emptyList()
+    ): List<ItemInfo> {
         val cols = columns.coerceAtLeast(1)
         val rowCount = rows.coerceAtLeast(1)
         val occupied = mutableSetOf<Cell>()
-        val result = mutableListOf<ItemInfo>()
+        val result = MutableList<ItemInfo?>(items.size) { null }
+        val deferred = mutableListOf<Pair<Int, ItemInfo>>()
+        val usedPages = (items.map { it.page.coerceAtLeast(0) } +
+                existingPages.map { it.coerceAtLeast(0) }).distinct()
 
-        items.forEach { item ->
+        items.forEachIndexed { index, item ->
+            val page = item.page.coerceAtLeast(0)
             val spanX = item.spanX.coerceIn(1, cols)
             val spanY = item.spanY.coerceIn(1, rowCount)
             val desiredX = item.cellX.coerceIn(0, cols - spanX)
             val desiredY = item.cellY.coerceIn(0, rowCount - spanY)
             val placement = findFreeCell(
-                item.page,
+                page,
                 desiredX,
                 desiredY,
                 spanX,
@@ -95,12 +104,76 @@ object GridPlacement {
                 cols,
                 rowCount,
                 occupied
-            ) ?: return@forEach
-
-            occupied += cells(item.page, placement.first, placement.second, spanX, spanY)
-            result += item.withGrid(item.page, placement.first, placement.second, spanX, spanY)
+            )
+            if (placement == null) {
+                deferred += index to item
+            } else {
+                occupied += cells(page, placement.first, placement.second, spanX, spanY)
+                result[index] = item.withGrid(page, placement.first, placement.second, spanX, spanY)
+            }
         }
-        return result
+
+        val preferredPages = existingPages.map { it.coerceAtLeast(0) }.distinct()
+            .ifEmpty { usedPages }
+        var nextOverflowPage = (usedPages.maxOrNull() ?: -1) + 1
+        deferred.forEach { (index, item) ->
+            val spanX = item.spanX.coerceIn(1, cols)
+            val spanY = item.spanY.coerceIn(1, rowCount)
+            val desiredX = item.cellX.coerceIn(0, cols - spanX)
+            val desiredY = item.cellY.coerceIn(0, rowCount - spanY)
+            val candidates = mutableListOf<Int>()
+            val originalIndex = preferredPages.indexOf(item.page.coerceAtLeast(0))
+            if (originalIndex >= 0) {
+                for (offset in 1..preferredPages.size) {
+                    candidates += preferredPages[(originalIndex + offset) % preferredPages.size]
+                }
+            } else {
+                candidates += preferredPages
+            }
+            candidates += usedPages
+            var targetPage = item.page.coerceAtLeast(0)
+            var placement: Pair<Int, Int>? = null
+            for (page in candidates.distinct()) {
+                val candidate = findFreeCell(
+                    page,
+                    desiredX,
+                    desiredY,
+                    spanX,
+                    spanY,
+                    cols,
+                    rowCount,
+                    occupied
+                )
+                if (candidate != null) {
+                    targetPage = page
+                    placement = candidate
+                    break
+                }
+            }
+            if (placement == null) {
+                targetPage = nextOverflowPage++
+                placement = findFreeCell(
+                    targetPage,
+                    0,
+                    0,
+                    spanX,
+                    spanY,
+                    cols,
+                    rowCount,
+                    occupied
+                ) ?: (0 to 0)
+            }
+            val resolvedPlacement = placement ?: (0 to 0)
+            occupied += cells(targetPage, resolvedPlacement.first, resolvedPlacement.second, spanX, spanY)
+            result[index] = item.withGrid(
+                targetPage,
+                resolvedPlacement.first,
+                resolvedPlacement.second,
+                spanX,
+                spanY
+            )
+        }
+        return result.filterNotNull()
     }
 
     private fun findFreeCell(

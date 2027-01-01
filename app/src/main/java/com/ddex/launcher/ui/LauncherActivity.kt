@@ -78,6 +78,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
     private var crashDialogShowing = false
     private var defaultLayoutInProgress = false
     private var returnAnimationPending = false
+    private var motionGeneration = 0
     private var drawerSpring: SpringAnimation? = null
     private var pageSpring: SpringAnimation? = null
     private val returnSprings = mutableListOf<SpringAnimation>()
@@ -247,6 +248,8 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
                 val order = settings.ensurePageOrder(items)
                 totalPages = order.size.coerceAtLeast(1)
                 currentPage = currentPage.coerceIn(0, totalPages - 1)
+                if (settings.activePage != currentPage) settings.activePage = currentPage
+                if (settings.defaultPage >= totalPages) settings.defaultPage = totalPages - 1
                 when {
                     items.isNotEmpty() -> {
                         settings.hasInitializedDefaultLayout = true
@@ -305,8 +308,9 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
                     intentComponent = settingsApp.componentName, appInfo = settingsApp
                 )
             }
-            val normalized = GridPlacement.normalize(items, columns, rows)
             settings.pageOrder = listOf(0)
+            val normalized = GridPlacement.normalize(items, columns, rows, settings.pageOrder)
+            settings.pageOrder = settings.ensurePageOrder(normalized)
             settings.saveLayout(normalized)
             settings.hasInitializedDefaultLayout = true
             settings.isLayoutUserModified = false
@@ -364,6 +368,21 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         }
     }
 
+    private fun installedAppFromComponent(component: ComponentName): AppInfo? {
+        if (isAppHidden(component)) return null
+        allApps.firstOrNull { it.componentName == component }?.let { return resolveAppInfo(it) }
+        return try {
+            val info = packageManager.getActivityInfo(component, 0)
+            resolveAppInfo(AppInfo(
+                componentName = component,
+                label = info.loadLabel(packageManager).toString(),
+                icon = runCatching { info.loadIcon(packageManager) }.getOrNull()
+            ))
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     private fun resolveAppInfo(appInfo: AppInfo): AppInfo {
         val override = settings.getOverrideFor(appInfo.componentName.flattenToString()) ?: return appInfo
         return appInfo.copy(
@@ -391,11 +410,12 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
             }
             return
         }
-        val order = settings.ensurePageOrder(items)
-        totalPages = order.size.coerceAtLeast(1)
-        currentPage = currentPage.coerceIn(0, totalPages - 1)
-        val pageId = order[currentPage]
-        val normalizedItems = GridPlacement.normalize(items, columns, rows)
+        val normalizedItems = GridPlacement.normalize(
+            items,
+            columns,
+            rows,
+            settings.pageOrder
+        )
         val validItems = normalizedItems.filter { item ->
             when (item) {
                 is ItemInfo.Widget -> {
@@ -404,10 +424,16 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
                         false
                     } else true
                 }
-                is ItemInfo.Shortcut -> !isAppHidden(item.intentComponent)
+                is ItemInfo.Shortcut -> true
                 is ItemInfo.Folder -> true
             }
         }
+        val order = settings.ensurePageOrder(validItems)
+        totalPages = order.size.coerceAtLeast(1)
+        currentPage = currentPage.coerceIn(0, totalPages - 1)
+        if (settings.activePage != currentPage) settings.activePage = currentPage
+        if (settings.defaultPage >= totalPages) settings.defaultPage = totalPages - 1
+        val pageId = order[currentPage]
         if (validItems != items) {
             try {
                 settings.saveLayout(validItems)
@@ -419,7 +445,16 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         val cellWidth = homeContainer.width / columns
         val cellHeight = homeContainer.height / rows
         if (cellWidth <= 0 || cellHeight <= 0) return
-        validItems.filter { it.page == pageId }.forEach { item ->
+        val labelSpace = if (settings.showLabels) {
+            (settings.labelSizeSp * resources.displayMetrics.scaledDensity + dpToPx(4)).toInt()
+        } else 0
+        val maxHomeIconSize = minOf(
+            cellWidth - dpToPx(4),
+            cellHeight - labelSpace
+        ).coerceAtLeast(1)
+        validItems.filter { item ->
+            item.page == pageId && (item !is ItemInfo.Shortcut || !isAppHidden(item.intentComponent))
+        }.forEach { item ->
             when (item) {
                 is ItemInfo.Shortcut -> {
                     val appInfo = resolveAppInfo(
@@ -431,7 +466,12 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
                         kind = AppDragController.Kind.HOME,
                         homeItem = item.copy(appInfo = appInfo)
                     )
-                    val iconView = createAppIconView(appInfo, item.intentComponent, source)
+                    val iconView = createAppIconView(
+                        appInfo,
+                        item.intentComponent,
+                        source,
+                        maxIconSizePx = maxHomeIconSize
+                    )
                     iconView.layoutParams = FrameLayout.LayoutParams(cellWidth, cellHeight).apply {
                         leftMargin = item.cellX.coerceAtLeast(0) * cellWidth
                         topMargin = item.cellY.coerceAtLeast(0) * cellHeight
@@ -473,7 +513,8 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
     private fun createAppIconView(
         appInfo: AppInfo,
         componentName: ComponentName,
-        source: AppDragController.Source? = null
+        source: AppDragController.Source? = null,
+        maxIconSizePx: Int? = null
     ): View {
         val resolvedApp = resolveAppInfo(appInfo)
         val container = LinearLayout(this).apply {
@@ -493,7 +534,11 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         }
         val iconView = ImageView(this).apply {
             setImageDrawable(resolvedApp.icon ?: ContextCompat.getDrawable(this@LauncherActivity, android.R.drawable.sym_def_app_icon))
-            layoutParams = LinearLayout.LayoutParams(dpToPx(settings.iconSizeDp), dpToPx(settings.iconSizeDp))
+            val iconSize = minOf(
+                dpToPx(settings.iconSizeDp),
+                maxIconSizePx ?: Int.MAX_VALUE
+            ).coerceAtLeast(1)
+            layoutParams = LinearLayout.LayoutParams(iconSize, iconSize)
         }
         container.addView(iconView)
         if (settings.showLabels) {
@@ -543,6 +588,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
     private fun animateLaunchHandoff(view: View?) {
         if (view == null) return
         launchSourceView = view
+        val generation = motionGeneration
         view.animate().cancel()
         view.animate()
             .scaleX(0.88f)
@@ -551,6 +597,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
             .translationY(-dpToPx(4).toFloat())
             .setDuration(90)
             .withEndAction {
+                if (generation != motionGeneration || launchSourceView !== view) return@withEndAction
                 view.animate()
                     .scaleX(1f)
                     .scaleY(1f)
@@ -813,20 +860,39 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
             Log.d("DdexLauncher", "Loaded ${allApps.size} launcher apps")
             renderDock()
             filterApps(drawerSearch.text?.toString().orEmpty())
+            if (dragSource?.kind != AppDragController.Kind.HOME) {
+                renderHomeItems(settings.loadLayout())
+            }
         }
     }
 
     private fun renderDock() {
         if (!::dockContainer.isInitialized) return
         dockContainer.removeAllViews()
+        val slotCount = settings.dockSlotCount
+        val availableWidth = if (dockContainer.width > 0) {
+            dockContainer.width - dpToPx(8)
+        } else {
+            resources.displayMetrics.widthPixels - dpToPx(8)
+        }
+        val slotWidth = (availableWidth / slotCount).coerceAtLeast(1)
+        val dockHeight = if (dockContainer.height > 0) dockContainer.height else dpToPx(72)
+        val labelSpace = if (settings.showLabels) {
+            (settings.labelSizeSp * resources.displayMetrics.scaledDensity + dpToPx(4)).toInt()
+        } else 0
+        val maxDockIconSize = minOf(
+            slotWidth - dpToPx(8),
+            dockHeight - dpToPx(8) - labelSpace
+        ).coerceAtLeast(1)
         settings.dockSlots().forEachIndexed { index, flatComponent ->
             val component = flatComponent?.let { ComponentName.unflattenFromString(it) }
-            val app = component?.let { appFromComponent(it) }
+            val app = component?.let { installedAppFromComponent(it) }
             val slot = if (app != null && component != null) {
                 createAppIconView(
                     app,
                     component,
-                    AppDragController.Source(app, AppDragController.Kind.DOCK, dockIndex = index)
+                    AppDragController.Source(app, AppDragController.Kind.DOCK, dockIndex = index),
+                    maxIconSizePx = maxDockIconSize
                 )
             } else {
                 createEmptyDockSlot()
@@ -892,16 +958,40 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
                     Toast.makeText(this, "No space on this page", Toast.LENGTH_SHORT).show()
                     return
                 }
-                val newPage = settings.addPage(items)
-                order = settings.pageOrder.toMutableList()
-                pageIndex = order.indexOf(newPage).coerceAtLeast(0)
-                pageId = newPage
-                cell = GridPlacement.findFirstFreeCell(items, pageId, columns, rows) ?: (0 to 0)
-                Toast.makeText(this, "Page full; added to a new page", Toast.LENGTH_SHORT).show()
+                val nextPageIndex = order.indices.drop(pageIndex + 1).firstOrNull { index ->
+                    GridPlacement.findFirstFreeCell(
+                        items,
+                        order[index],
+                        columns,
+                        rows,
+                        ignoreItemId = ignoreItemId
+                    ) != null
+                }
+                if (nextPageIndex != null) {
+                    pageIndex = nextPageIndex
+                    pageId = order[pageIndex]
+                    cell = GridPlacement.findFirstFreeCell(
+                        items,
+                        pageId,
+                        columns,
+                        rows,
+                        ignoreItemId = ignoreItemId
+                    )
+                    Toast.makeText(this, "Page full; moved to next page", Toast.LENGTH_SHORT).show()
+                }
+                if (cell == null) {
+                    val newPage = settings.addPage(items)
+                    order = settings.pageOrder.toMutableList()
+                    pageIndex = order.indexOf(newPage).coerceAtLeast(0)
+                    pageId = newPage
+                    cell = GridPlacement.findFirstFreeCell(items, pageId, columns, rows) ?: (0 to 0)
+                    Toast.makeText(this, "Page full; added to a new page", Toast.LENGTH_SHORT).show()
+                }
             }
+            val resolvedCell = cell ?: (0 to 0)
             if (movingItem != null) {
                 val moved = GridPlacement.moveItem(
-                    items, movingItem.id, pageId, cell.first, cell.second, columns, rows
+                    items, movingItem.id, pageId, resolvedCell.first, resolvedCell.second, columns, rows
                 ) ?: run {
                     Toast.makeText(this, "Could not place app", Toast.LENGTH_SHORT).show()
                     return
@@ -915,8 +1005,8 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
             } else {
                 items += ItemInfo.Shortcut(
                     id = System.currentTimeMillis(),
-                    cellX = cell.first,
-                    cellY = cell.second,
+                    cellX = resolvedCell.first,
+                    cellY = resolvedCell.second,
                     page = pageId,
                     intentComponent = resolvedApp.componentName,
                     appInfo = resolvedApp
@@ -1103,6 +1193,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
     }
 
     private fun settleDrawerImmediately() {
+        if (!::drawerContainer.isInitialized) return
         val spring = drawerSpring
         drawerSpring = null
         spring?.cancel()
@@ -1145,6 +1236,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         if (!::homeContent.isInitialized || safeMode) return
         returnAnimationPending = false
         resetHomeMotion()
+        val generation = motionGeneration
         if (drawerVisible) toggleDrawer(false) else settleDrawerImmediately()
         homeContent.pivotX = homeContent.width / 2f
         homeContent.pivotY = homeContent.height / 2f
@@ -1157,7 +1249,9 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
                 stiffness = SpringForce.STIFFNESS_MEDIUM
                 dampingRatio = SpringForce.DAMPING_RATIO_NO_BOUNCY
             }
-            addEndListener { _, _, _, _ -> homeContent.scaleX = 1f }
+            addEndListener { _, _, _, _ ->
+                if (generation == motionGeneration) homeContent.scaleX = 1f
+            }
             start()
         }
         returnSprings += SpringAnimation(homeContent, DynamicAnimation.SCALE_Y, 1f).apply {
@@ -1165,10 +1259,13 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
                 stiffness = SpringForce.STIFFNESS_MEDIUM
                 dampingRatio = SpringForce.DAMPING_RATIO_NO_BOUNCY
             }
-            addEndListener { _, _, _, _ -> homeContent.scaleY = 1f }
+            addEndListener { _, _, _, _ ->
+                if (generation == motionGeneration) homeContent.scaleY = 1f
+            }
             start()
         }
         homeContent.animate().alpha(1f).translationY(0f).setDuration(240).withEndAction {
+            if (generation != motionGeneration) return@withEndAction
             homeContent.alpha = 1f
             homeContent.translationY = 0f
         }.start()
@@ -1186,23 +1283,20 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
     }
 
     private fun resetHomeMotion() {
+        motionGeneration++
         val page = pageSpring
         pageSpring = null
         page?.cancel()
         returnSprings.forEach { it.cancel() }
         returnSprings.clear()
-        homeContainer.animate().cancel()
-        homeContent.animate().cancel()
-        homeContainer.translationX = 0f
-        homeContainer.translationY = 0f
-        homeContainer.scaleX = 1f
-        homeContainer.scaleY = 1f
-        homeContainer.alpha = 1f
-        homeContent.translationX = 0f
-        homeContent.translationY = 0f
-        homeContent.scaleX = 1f
-        homeContent.scaleY = 1f
-        homeContent.alpha = 1f
+        if (::homeContainer.isInitialized) {
+            homeContainer.animate().cancel()
+            resetViewMotion(homeContainer)
+        }
+        if (::homeContent.isInitialized) {
+            homeContent.animate().cancel()
+            resetViewMotion(homeContent)
+        }
         resetViewMotion(launchSourceView)
         launchSourceView = null
     }
@@ -1218,11 +1312,17 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         resetHomeMotion()
         currentPage = targetPage
         settings.activePage = targetPage
+        if (dragSource?.kind == AppDragController.Kind.HOME) {
+            totalPages = settings.pageOrder.size.coerceAtLeast(1)
+            updatePageIndicator()
+            return
+        }
         renderHomeItems(settings.loadLayout())
         if (!animate || homeContainer.width <= 0) {
             resetHomeMotion()
             return
         }
+        val generation = motionGeneration
         homeContainer.translationX = direction * homeContainer.width.toFloat()
         homeContainer.alpha = 0.45f
         val spring = SpringAnimation(homeContainer, DynamicAnimation.TRANSLATION_X, 0f)
@@ -1231,9 +1331,10 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
             dampingRatio = SpringForce.DAMPING_RATIO_NO_BOUNCY
         }
         spring.addEndListener { _, _, _, _ ->
+            if (generation != motionGeneration || pageSpring !== spring) return@addEndListener
             homeContainer.translationX = 0f
             homeContainer.alpha = 1f
-            if (pageSpring === spring) pageSpring = null
+            pageSpring = null
         }
         pageSpring = spring
         spring.start()
@@ -1246,9 +1347,15 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         currentPage = settings.pageOrder.indexOf(newPage).coerceAtLeast(0)
         totalPages = settings.pageOrder.size.coerceAtLeast(1)
         settings.activePage = currentPage
+        if (dragSource?.kind == AppDragController.Kind.HOME) {
+            updatePageIndicator()
+            Toast.makeText(this, "Page added", Toast.LENGTH_SHORT).show()
+            return
+        }
         renderHomeItems(items)
         if (animate && homeContainer.width > 0) {
             resetHomeMotion()
+            val generation = motionGeneration
             homeContainer.translationX = homeContainer.width.toFloat()
             homeContainer.alpha = 0.45f
             val spring = SpringAnimation(homeContainer, DynamicAnimation.TRANSLATION_X, 0f)
@@ -1257,8 +1364,10 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
                 dampingRatio = SpringForce.DAMPING_RATIO_NO_BOUNCY
             }
             spring.addEndListener { _, _, _, _ ->
+                if (generation != motionGeneration || pageSpring !== spring) return@addEndListener
                 homeContainer.translationX = 0f
                 homeContainer.alpha = 1f
+                pageSpring = null
             }
             pageSpring = spring
             spring.start()
@@ -1382,6 +1491,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
 
     override fun onDragEnded(event: MotionEvent, cancelled: Boolean) {
         val source = dragSource
+        val homeDrag = source?.kind == AppDragController.Kind.HOME
         val targetPage = dragTargetPage
         val targetCell = dragTargetCellX to dragTargetCellY
         val targetDock = dragTargetDockIndex
@@ -1395,6 +1505,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
             else addAppToHome(source.app, targetPage, targetCell, source)
         }
         resetHomeMotion()
+        if (homeDrag) renderHomeItems(settings.loadLayout())
     }
 
     private fun createDragOverlay(app: AppInfo) {
@@ -1609,7 +1720,11 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         if (drawerVisible) toggleDrawer(false) else settleDrawerImmediately()
         loadHomeScreen()
         renderDock()
-        if (returnAnimationPending) homeContainer.post { animateLauncherReturn() }
+        if (returnAnimationPending) {
+            homeContainer.post {
+                if (returnAnimationPending) animateLauncherReturn()
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -1621,13 +1736,18 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         settings.activePage = currentPage
         if (drawerVisible) toggleDrawer(false)
         loadHomeScreen()
-        homeContainer.post { animateLauncherReturn() }
+        homeContainer.post {
+            if (returnAnimationPending) animateLauncherReturn()
+        }
     }
 
     override fun onPause() {
-        dragController.cancel()
-        resetHomeMotion()
-        settleDrawerImmediately()
+        if (::homeContainer.isInitialized && ::homeContent.isInitialized) {
+            returnAnimationPending = true
+            dragController.cancel()
+            resetHomeMotion()
+            settleDrawerImmediately()
+        }
         if (::widgetHost.isInitialized) widgetHost.stopListening()
         super.onPause()
     }
@@ -1666,16 +1786,20 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
             val normalized = GridPlacement.normalize(
                 items,
                 settings.gridColumns.coerceAtLeast(1),
-                settings.gridRows.coerceAtLeast(1)
+                settings.gridRows.coerceAtLeast(1),
+                settings.ensurePageOrder(items)
             )
-            val placed = normalized.any { item ->
+            val placedWidget = normalized.firstOrNull { item ->
                 item is ItemInfo.Widget && item.appWidgetId == appWidgetId
             }
-            if (!placed) {
+            if (placedWidget == null) {
                 widgetHost.deleteAppWidgetId(appWidgetId)
                 Toast.makeText(this, "No space for widget", Toast.LENGTH_SHORT).show()
                 return
             }
+            settings.pageOrder = settings.ensurePageOrder(normalized)
+            currentPage = settings.pageOrder.indexOf(placedWidget.page).coerceAtLeast(0)
+            settings.activePage = currentPage
             settings.saveUserLayout(normalized)
             renderHomeItems(normalized)
         } catch (e: Exception) {
