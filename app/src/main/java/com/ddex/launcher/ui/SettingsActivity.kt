@@ -128,7 +128,7 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun applyDefaultWallpaper() {
         try {
-            android.appwallpaper.WallpaperManager.getInstance(this)
+            android.app.WallpaperManager.getInstance(this)
                 .setResource(R.drawable.default_wallpaper)
             android.widget.Toast.makeText(
                 this,

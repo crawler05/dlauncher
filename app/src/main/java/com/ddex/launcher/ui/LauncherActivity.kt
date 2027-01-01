@@ -428,7 +428,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
 
         val iconView = android.widget.ImageView(this).apply {
             setImageDrawable(
-                appInfo?.icon ?: ContextCompat.getDrawable(this, android.R.drawable.sym_def_app_icon)
+                appInfo?.icon ?: ContextCompat.getDrawable(this@LauncherActivity, android.R.drawable.sym_def_app_icon)
             )
             layoutParams = LinearLayout.LayoutParams(
                 dpToPx(settings.iconSizeDp),

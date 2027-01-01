@@ -174,7 +174,7 @@ class WidgetHost(
             Log.w(TAG, "Unable to bind widget", t)
             false
         }
-        if (!bound || getAppWidgetInfo(appWidgetId) == null) {
+        if (!bound || getWidgetInfo(appWidgetId) == null) {
             deleteAppWidgetId(appWidgetId)
             return null
         }
