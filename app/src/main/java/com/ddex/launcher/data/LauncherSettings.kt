@@ -71,6 +71,10 @@ class LauncherSettings(context: Context) {
         get() = prefs.getBoolean("built_in_gestures_enabled", false)
         set(value) = prefs.edit().putBoolean("built_in_gestures_enabled", value).apply()
 
+    var overlayGesturesEnabled: Boolean
+        get() = prefs.getBoolean("overlay_gestures_enabled", false)
+        set(value) = prefs.edit().putBoolean("overlay_gestures_enabled", value).apply()
+
     var animationSpeed: Float
         get() = prefs.getFloat("animation_speed", 1.0f)
         set(value) = prefs.edit().putFloat("animation_speed", value).apply()

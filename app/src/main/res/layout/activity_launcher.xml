@@ -12,6 +12,16 @@
         android:orientation="vertical"
         android:padding="8dp">
 
+        <Button
+            android:id="@+id/setup_banner"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:background="@drawable/search_bar_bg"
+            android:text="Permissions &amp; Setup"
+            android:textColor="@color/text_primary"
+            android:visibility="gone" />
+
         <FrameLayout
             android:id="@+id/home_container"
             android:layout_width="match_parent"

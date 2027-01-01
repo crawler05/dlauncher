@@ -51,6 +51,7 @@ import com.ddex.launcher.gestures.HomeGestureListener
 import com.ddex.launcher.grid.GridPlacement
 import com.ddex.launcher.icons.IconPackLoader
 import com.ddex.launcher.icons.IconPackManager
+import com.ddex.launcher.permissions.PermissionsSetupHelper
 import com.ddex.launcher.widgets.WidgetHost
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -65,6 +66,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
     private lateinit var homeContent: LinearLayout
     private lateinit var homeContainer: FrameLayout
     private lateinit var pageIndicator: LinearLayout
+    private lateinit var setupBanner: Button
     private lateinit var searchBar: FrameLayout
     private lateinit var homeSearch: EditText
     private lateinit var dockContainer: LinearLayout
@@ -167,6 +169,10 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         homeContent = findViewById(R.id.home_content)
         homeContainer = findViewById(R.id.home_container)
         pageIndicator = findViewById(R.id.page_indicator)
+        setupBanner = findViewById(R.id.setup_banner)
+        setupBanner.setOnClickListener {
+            startActivity(Intent(this, PermissionsSetupActivity::class.java))
+        }
         searchBar = findViewById(R.id.search_bar)
         homeSearch = findViewById(R.id.home_search)
         dockContainer = findViewById(R.id.dock_container)
@@ -214,7 +220,17 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         searchBar.visibility = if (settings.showSearchBar) View.VISIBLE else View.GONE
         dockContainer.visibility = if (settings.showDock) View.VISIBLE else View.GONE
         drawerRecycler.visibility = View.VISIBLE
+        updateSetupBanner()
         renderDock()
+    }
+
+    private fun updateSetupBanner() {
+        if (!::setupBanner.isInitialized) return
+        setupBanner.visibility = if (PermissionsSetupHelper.needsAttention(this)) {
+            View.VISIBLE
+        } else {
+            View.GONE
+        }
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
@@ -2189,6 +2205,7 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         if (!returnAnimationPending) {
             if (drawerVisible) toggleDrawer(false) else settleDrawerImmediately()
         }
+        updateSetupBanner()
         loadHomeScreen()
         renderDock()
         if (returnAnimationPending) {

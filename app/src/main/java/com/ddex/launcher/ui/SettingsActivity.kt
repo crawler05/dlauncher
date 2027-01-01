@@ -70,6 +70,10 @@ class SettingsActivity : AppCompatActivity() {
             startActivity(intent)
         }
 
+        findViewById<Button>(R.id.btn_permissions_setup)?.setOnClickListener {
+            startActivity(Intent(this, PermissionsSetupActivity::class.java))
+        }
+
         findViewById<Button>(R.id.btn_export_backup)?.setOnClickListener {
             exportBackup()
         }
