@@ -39,6 +39,7 @@ object ItemInfoJson {
                     obj.put("label", app.label)
                     app.customLabel?.let { obj.put("customLabel", it) }
                     app.customIconPackage?.let { obj.put("customIconPackage", it) }
+                    app.profileKey?.let { obj.put("profileKey", it) }
                     obj.put("hidden", app.isHidden)
                     obj.put("systemApp", app.isSystemApp)
                 }
@@ -74,7 +75,8 @@ object ItemInfoJson {
                     isSystemApp = obj.optBoolean("systemApp", false),
                     isHidden = obj.optBoolean("hidden", false),
                     customLabel = obj.optionalString("customLabel"),
-                    customIconPackage = obj.optionalString("customIconPackage")
+                    customIconPackage = obj.optionalString("customIconPackage"),
+                    profileKey = obj.optionalString("profileKey")
                 )
                 ItemInfo.Shortcut(
                     id = id,
