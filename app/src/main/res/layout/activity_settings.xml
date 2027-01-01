@@ -154,6 +154,12 @@
             android:layout_height="wrap_content"
             android:text="Import Backup" />
 
+        <Button
+            android:id="@+id/btn_reset_layout"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Reset Layout to Default" />
+
         <!-- About section -->
         <TextView
             android:layout_width="wrap_content"

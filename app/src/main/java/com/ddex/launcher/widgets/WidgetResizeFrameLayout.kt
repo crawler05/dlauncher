@@ -68,9 +68,12 @@ class WidgetResizeFrameLayout(context: Context) : FrameLayout(context) {
                         else -> 0f
                     }).toInt()
                     if (newWidth > 0 && newHeight > 0) {
-                        layoutParams.width = newWidth
-                        layoutParams.height = newHeight
-                        requestLayout()
+                        val params = layoutParams
+                        if (params != null) {
+                            params.width = newWidth
+                            params.height = newHeight
+                            requestLayout()
+                        }
                     }
                 }
             }

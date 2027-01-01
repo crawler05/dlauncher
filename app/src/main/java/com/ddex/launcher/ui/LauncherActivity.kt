@@ -1,33 +1,30 @@
 package com.ddex.launcher.ui
 
-import android.animation.ObjectAnimator
-import android.appwidget.AppWidgetManager
+import android.content.ClipData
+import android.content.Context
 import android.content.Intent
-import android.graphics.Rect
 import android.os.Bundle
+import android.util.Log
 import android.view.HapticFeedbackConstants
-import android.view.MotionEvent
 import android.view.View
-import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
-import androidx.dynamicanimation.animation.DynamicAnimation
-import androidx.dynamicanimation.animation.SpringAnimation
-import androidx.dynamicanimation.animation.SpringForce
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.ddex.launcher.R
 import com.ddex.launcher.data.AppInfo
+import com.ddex.launcher.data.CrashReporter
 import com.ddex.launcher.data.ItemInfo
 import com.ddex.launcher.data.LauncherSettings
 import com.ddex.launcher.drawer.AppDrawerAdapter
-import com.ddex.launcher.gestures.GestureAction
 import com.ddex.launcher.gestures.HomeGestureListener
 import com.ddex.launcher.icons.IconPackLoader
 import com.ddex.launcher.icons.IconPackManager
@@ -57,6 +54,8 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
     private var totalPages = 1
     private var drawerVisible = false
     private var drawerProgress = 0f
+    private var safeMode = false
+    private var crashDialogShowing = false
 
     private val homeGestureListener by lazy {
         HomeGestureListener(this, this)
@@ -70,10 +69,37 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         iconPackLoader = IconPackLoader(this)
 
         setContentView(R.layout.activity_launcher)
-        initViews()
-        applyWindowInsets()
-        loadHomeScreen()
-        loadDock()
+        safeMode = CrashReporter.isSafeMode(this) || CrashReporter.readReport(this) != null
+        if (safeMode) {
+            showCrashReportDialog()
+            return
+        }
+        try {
+            initViews()
+        } catch (e: Exception) {
+            handleInitializationFailure("views", e)
+            return
+        }
+        try {
+            applyWindowInsets()
+        } catch (e: Exception) {
+            Log.w("DdexLauncher", "Window insets unavailable", e)
+        }
+        try {
+            loadHomeScreen()
+        } catch (e: Exception) {
+            handleInitializationFailure("layout", e)
+        }
+        try {
+            loadDock()
+        } catch (e: Exception) {
+            handleInitializationFailure("apps", e)
+        }
+        try {
+            widgetHost.startListening()
+        } catch (e: Exception) {
+            handleInitializationFailure("widgets", e)
+        }
         observeDrawerDrag()
     }
 
@@ -119,7 +145,8 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
     }
 
     private fun applyWindowInsets() {
-        findViewById<View>(android.R.id.content).setOnApplyWindowInsetsListener { v, insets ->
+        val root = findViewById<View>(android.R.id.content) ?: return
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
             val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             val displayCutout = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
             v.updatePadding(
@@ -134,72 +161,111 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
 
     private fun loadHomeScreen() {
         lifecycleScope.launch {
-            // Load saved layout or create default
-            val items = settings.loadLayout()
-            if (items.isEmpty()) {
-                createDefaultLayout()
-            } else {
-                renderHomeItems(items)
+            try {
+                val items = settings.loadLayout()
+                if (items.isEmpty()) {
+                    createDefaultLayout()
+                } else {
+                    renderHomeItems(items)
+                }
+            } catch (e: Exception) {
+                logModuleFailure("layout", e)
+            } catch (e: OutOfMemoryError) {
+                logModuleFailure("layout", e)
             }
         }
     }
 
-    private fun createDefaultLayout() {
-        // Create a default layout with the first 4 apps in the dock position
-        lifecycleScope.launch {
-            val apps = iconPackLoader.loadInstalledApps()
-            val dockApps = apps.take(4)
-            val items = dockApps.mapIndexed { index, app ->
-                ItemInfo.Shortcut(
-                    id = index.toLong() + 1000,
-                    cellX = index,
-                    cellY = settings.gridRows - 1,
-                    page = 0,
-                    intentComponent = app.componentName,
-                    appInfo = app
-                )
-            }
+    private suspend fun createDefaultLayout() {
+        val apps = try {
+            iconPackLoader.loadInstalledApps()
+        } catch (e: Exception) {
+            logModuleFailure("apps", e)
+            return
+        } catch (e: OutOfMemoryError) {
+            logModuleFailure("apps", e)
+            return
+        }
+        val dockApps = apps.take(4)
+        val items = dockApps.mapIndexed { index, app ->
+            ItemInfo.Shortcut(
+                id = index.toLong() + 1000,
+                cellX = index,
+                cellY = settings.gridRows - 1,
+                page = 0,
+                intentComponent = app.componentName,
+                appInfo = app
+            )
+        }
+        try {
             settings.saveLayout(items)
             renderHomeItems(items)
+        } catch (e: Exception) {
+            logModuleFailure("layout", e)
+        } catch (e: OutOfMemoryError) {
+            logModuleFailure("layout", e)
         }
     }
 
     private fun renderHomeItems(items: List<ItemInfo>) {
+        if (!::homeContainer.isInitialized) return
+        val columns = settings.gridColumns.coerceAtLeast(1)
+        val rows = settings.gridRows.coerceAtLeast(1)
+        if (homeContainer.width == 0 || homeContainer.height == 0) {
+            homeContainer.post { renderHomeItems(items) }
+            return
+        }
+        val validItems = items.filter { item ->
+            if (item is ItemInfo.Widget && !widgetHost.isWidgetValid(item.appWidgetId)) {
+                widgetHost.deleteAppWidgetId(item.appWidgetId)
+                false
+            } else {
+                true
+            }
+        }
+        if (validItems.size != items.size) {
+            try {
+                settings.saveLayout(validItems)
+            } catch (e: Exception) {
+                logModuleFailure("layout", e)
+            }
+        }
         homeContainer.removeAllViews()
-        val cellWidth = homeContainer.width / settings.gridColumns
-        val cellHeight = homeContainer.height / settings.gridRows
+        val cellWidth = homeContainer.width / columns
+        val cellHeight = homeContainer.height / rows
+        if (cellWidth <= 0 || cellHeight <= 0) return
 
-        items.filter { it.page == currentPage }.forEach { item ->
+        validItems.filter { it.page == currentPage }.forEach { item ->
             when (item) {
                 is ItemInfo.Shortcut -> {
                     val iconView = createAppIconView(item.appInfo, item.intentComponent)
                     iconView.layoutParams = FrameLayout.LayoutParams(cellWidth, cellHeight).apply {
-                        leftMargin = item.cellX * cellWidth
-                        topMargin = item.cellY * cellHeight
+                        leftMargin = item.cellX.coerceAtLeast(0) * cellWidth
+                        topMargin = item.cellY.coerceAtLeast(0) * cellHeight
                     }
                     homeContainer.addView(iconView)
                 }
                 is ItemInfo.Widget -> {
+                    val spanX = item.spanX.coerceAtLeast(1)
+                    val spanY = item.spanY.coerceAtLeast(1)
                     widgetHost.createWidgetView(
                         item.appWidgetId,
-                        item.spanX * cellWidth,
-                        item.spanY * cellHeight
+                        spanX * cellWidth,
+                        spanY * cellHeight
                     ) { widgetView ->
                         widgetView?.let { wv ->
                             wv.layoutParams = FrameLayout.LayoutParams(
-                                item.spanX * cellWidth,
-                                item.spanY * cellHeight
+                                spanX * cellWidth,
+                                spanY * cellHeight
                             ).apply {
-                                leftMargin = item.cellX * cellWidth
-                                topMargin = item.cellY * cellHeight
+                                leftMargin = item.cellX.coerceAtLeast(0) * cellWidth
+                                topMargin = item.cellY.coerceAtLeast(0) * cellHeight
                             }
                             homeContainer.addView(wv)
                         }
                     }
                 }
-                is ItemInfo.Folder -> {
-                    // Folder rendering would go here
-                }
+                is ItemInfo.Folder -> Unit
             }
         }
         updatePageIndicator()
@@ -325,16 +391,30 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
 
     private fun loadDock() {
         lifecycleScope.launch {
-            val apps = iconPackLoader.loadInstalledApps()
-            val dockComponents = settings.dockApps.mapNotNull { flat ->
-                apps.find { it.componentName.flattenToString() == flat }?.componentName
+            val apps = try {
+                iconPackLoader.loadInstalledApps()
+            } catch (e: Exception) {
+                logModuleFailure("apps", e)
+                return@launch
+            } catch (e: OutOfMemoryError) {
+                logModuleFailure("apps", e)
+                return@launch
             }
-            val dockItems = if (dockComponents.isNotEmpty()) {
-                dockComponents.mapNotNull { comp -> apps.find { it.componentName == comp } }
-            } else {
-                apps.take(4)
+            try {
+                val dockComponents = settings.dockApps.mapNotNull { flat ->
+                    apps.find { it.componentName.flattenToString() == flat }?.componentName
+                }
+                val dockItems = if (dockComponents.isNotEmpty()) {
+                    dockComponents.mapNotNull { comp -> apps.find { it.componentName == comp } }
+                } else {
+                    apps.take(4)
+                }
+                (dockRecycler.adapter as? AppDrawerAdapter)?.submitList(dockItems)
+            } catch (e: Exception) {
+                logModuleFailure("dock", e)
+            } catch (e: OutOfMemoryError) {
+                logModuleFailure("dock", e)
             }
-            (dockRecycler.adapter as? AppDrawerAdapter)?.submitList(dockItems)
         }
     }
 
@@ -384,6 +464,52 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
         }
     }
 
+    private fun showCrashReportDialog() {
+        if (crashDialogShowing || isFinishing || isDestroyed) return
+        try {
+            val report = CrashReporter.readReport(this)
+                ?: "No crash report was found. The launcher is in safe mode."
+            crashDialogShowing = true
+            val dialog = androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("ddex launcher safe mode")
+                .setMessage(report)
+                .setPositiveButton("Copy") { _, _ -> copyCrashReport(report) }
+                .setNegativeButton("Clear") { _, _ ->
+                    CrashReporter.clear(this)
+                    safeMode = false
+                    recreate()
+                }
+                .setNeutralButton("Close", null)
+                .create()
+            dialog.setOnDismissListener { crashDialogShowing = false }
+            dialog.show()
+        } catch (t: Throwable) {
+            crashDialogShowing = false
+            Log.e("DdexLauncher", "Unable to show crash dialog", t)
+        }
+    }
+
+    private fun copyCrashReport(report: String) {
+        try {
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+            clipboard?.setPrimaryClip(ClipData.newPlainText("ddex launcher crash report", report))
+            Toast.makeText(this, "Crash report copied", Toast.LENGTH_SHORT).show()
+        } catch (t: Throwable) {
+            Toast.makeText(this, "Could not copy crash report", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun handleInitializationFailure(module: String, error: Throwable) {
+        Log.e("DdexLauncher", "Failed to initialize $module", error)
+        CrashReporter.record(this, error)
+        safeMode = true
+        showCrashReportDialog()
+    }
+
+    private fun logModuleFailure(module: String, error: Throwable) {
+        Log.e("DdexLauncher", "Failed to load $module", error)
+    }
+
     private fun dpToPx(dp: Int): Int {
         return (dp * resources.displayMetrics.density).toInt()
     }
@@ -398,9 +524,12 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
     override fun onSwipeDown() {
         when (settings.swipeDownAction) {
             "notification_shade" -> {
-                val intent = Intent("android.intent.action.CLOSE_SYSTEM_DIALOGS")
-                sendBroadcast(intent)
-                // Expand notification shade via StatusBarManager (requires system permission)
+                try {
+                    val intent = Intent("android.intent.action.CLOSE_SYSTEM_DIALOGS")
+                    sendBroadcast(intent)
+                } catch (t: Throwable) {
+                    Log.w("DdexLauncher", "Unable to open system shade", t)
+                }
             }
             "search" -> toggleDrawer(true)
         }
@@ -421,10 +550,12 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
     }
 
     override fun onDoubleTap() {
-        if (settings.doubleTapLockEnabled) {
-            // Lock screen - requires Device Admin or Accessibility Service
-            // Guide user to enable the feature
-        }
+        if (!settings.doubleTapLockEnabled) return
+        Toast.makeText(
+            this,
+            "Screen lock requires an enabled accessibility service or device admin",
+            Toast.LENGTH_SHORT
+        ).show()
     }
 
     override fun onSingleTapConfirmed() {
@@ -435,12 +566,20 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
 
     override fun onResume() {
         super.onResume()
-        widgetHost.startListening()
-        // Handle Home button press while already on launcher
+        if (safeMode) {
+            showCrashReportDialog()
+            return
+        }
+        try {
+            widgetHost.startListening()
+        } catch (e: Exception) {
+            handleInitializationFailure("widgets", e)
+            return
+        }
         if (drawerVisible) {
             toggleDrawer(false)
         }
-        currentPage = settings.defaultPage
+        currentPage = settings.defaultPage.coerceAtLeast(0)
         loadHomeScreen()
     }
 
@@ -462,23 +601,30 @@ class LauncherActivity : AppCompatActivity(), HomeGestureListener.GestureCallbac
     }
 
     private fun addWidgetToGrid(appWidgetId: Int, provider: android.content.ComponentName) {
-        val info = widgetHost.getWidgetInfo(appWidgetId) ?: return
-        val spanX = maxOf(1, info.minWidth / dpToPx(40))
-        val spanY = maxOf(1, info.minHeight / dpToPx(40))
-        val widgetItem = ItemInfo.Widget(
-            id = System.currentTimeMillis(),
-            cellX = 0,
-            cellY = 0,
-            spanX = spanX,
-            spanY = spanY,
-            page = currentPage,
-            appWidgetId = appWidgetId,
-            providerName = provider
-        )
-        val items = settings.loadLayout().toMutableList()
-        items.add(widgetItem)
-        settings.saveLayout(items)
-        renderHomeItems(items)
+        try {
+            val info = widgetHost.getWidgetInfo(appWidgetId) ?: return
+            val cellSize = dpToPx(40).coerceAtLeast(1)
+            val spanX = maxOf(1, info.minWidth / cellSize)
+            val spanY = maxOf(1, info.minHeight / cellSize)
+            val widgetItem = ItemInfo.Widget(
+                id = System.currentTimeMillis(),
+                cellX = 0,
+                cellY = 0,
+                spanX = spanX,
+                spanY = spanY,
+                page = currentPage,
+                appWidgetId = appWidgetId,
+                providerName = provider
+            )
+            val items = settings.loadLayout().toMutableList()
+            items.add(widgetItem)
+            settings.saveLayout(items)
+            renderHomeItems(items)
+        } catch (e: Exception) {
+            logModuleFailure("widgets", e)
+        } catch (e: OutOfMemoryError) {
+            logModuleFailure("widgets", e)
+        }
     }
 
     override fun onBackPressed() {

@@ -2,52 +2,65 @@ package com.ddex.launcher.icons
 
 import android.content.Context
 import android.content.pm.PackageManager
+import android.content.pm.ResolveInfo
+import android.graphics.drawable.Drawable
+import androidx.core.content.ContextCompat
+import com.ddex.launcher.data.AppInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/**
- * Async helper for loading installed applications and icon packs
- * without blocking the main thread.
- */
 class IconPackLoader(private val context: Context) {
-
     private val packageManager: PackageManager = context.packageManager
 
-    /**
-     * Load all launchable apps asynchronously.
-     */
-    suspend fun loadInstalledApps(): List<com.ddex.launcher.data.AppInfo> = withContext(Dispatchers.IO) {
-        val intent = android.content.Intent(android.content.Intent.ACTION_MAIN, null)
-        intent.addCategory(android.content.Intent.CATEGORY_LAUNCHER)
-        val resolveInfos = packageManager.queryIntentActivities(intent, 0)
+    suspend fun loadInstalledApps(): List<AppInfo> = withContext(Dispatchers.IO) {
+        try {
+            val intent = android.content.Intent(android.content.Intent.ACTION_MAIN, null)
+            intent.addCategory(android.content.Intent.CATEGORY_LAUNCHER)
+            val resolveInfos = runCatching {
+                packageManager.queryIntentActivities(intent, 0)
+            }.getOrNull().orEmpty()
 
-        resolveInfos.mapNotNull { resolveInfo ->
-            try {
-                val activityInfo = resolveInfo.activityInfo
-                val componentName = android.content.ComponentName(
-                    activityInfo.packageName, activityInfo.name
-                )
-                val label = resolveInfo.loadLabel(packageManager).toString()
-                val icon = resolveInfo.loadIcon(packageManager)
-                val isSystemApp = (activityInfo.applicationInfo.flags and
-                        android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0
-                com.ddex.launcher.data.AppInfo(
-                    componentName = componentName,
-                    label = label,
-                    icon = icon,
-                    isSystemApp = isSystemApp
-                )
-            } catch (e: Exception) {
-                null
-            }
-        }.distinctBy { it.componentName.flattenToString() }
-            .sortedBy { it.label.lowercase() }
+            resolveInfos.mapNotNull { resolveInfo ->
+                try {
+                    val activityInfo = resolveInfo.activityInfo
+                    val componentName = android.content.ComponentName(
+                        activityInfo.packageName,
+                        activityInfo.name
+                    )
+                    val label = runCatching {
+                        resolveInfo.loadLabel(packageManager).toString()
+                    }.getOrDefault(activityInfo.packageName)
+                    val isSystemApp = (activityInfo.applicationInfo.flags and
+                            android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0
+                    AppInfo(
+                        componentName = componentName,
+                        label = label,
+                        icon = loadIconSafely(resolveInfo),
+                        isSystemApp = isSystemApp
+                    )
+                } catch (e: Exception) {
+                    null
+                } catch (e: OutOfMemoryError) {
+                    null
+                }
+            }.distinctBy { it.componentName.flattenToString() }
+                .sortedBy { it.label.lowercase() }
+        } catch (e: Exception) {
+            emptyList()
+        } catch (e: OutOfMemoryError) {
+            emptyList()
+        }
     }
 
-    /**
-     * Detect icon packs asynchronously.
-     */
-    suspend fun detectIconPacks(): List<IconPackInfo> = withContext(Dispatchers.IO) {
-        IconPackManager(context).detectIconPacks()
+    suspend fun detectIconPacks(): List<IconPackInfo> = IconPackManager(context).detectIconPacks()
+
+    private fun loadIconSafely(resolveInfo: ResolveInfo): Drawable? {
+        val icon = runCatching { resolveInfo.loadIcon(packageManager) }.getOrNull()
+            ?: runCatching {
+                resolveInfo.activityInfo.applicationInfo.loadIcon(packageManager)
+            }.getOrNull()
+        return icon ?: runCatching {
+            ContextCompat.getDrawable(context, android.R.drawable.sym_def_app_icon)
+        }.getOrNull()
     }
 }

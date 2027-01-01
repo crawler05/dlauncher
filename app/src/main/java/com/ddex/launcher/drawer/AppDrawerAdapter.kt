@@ -50,9 +50,11 @@ class AppDrawerAdapter(
 
             val iconSize = (settings.iconSizeDp * context.resources.displayMetrics.density).toInt()
             val iconParams = iconView.layoutParams
-            iconParams.width = iconSize
-            iconParams.height = iconSize
-            iconView.layoutParams = iconParams
+            if (iconParams != null) {
+                iconParams.width = iconSize
+                iconParams.height = iconSize
+                iconView.layoutParams = iconParams
+            }
 
             labelView.textSize = settings.labelSizeSp.toFloat()
 
